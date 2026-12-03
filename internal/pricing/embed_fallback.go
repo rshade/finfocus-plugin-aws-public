@@ -43,6 +43,7 @@ var rawEC2JSON = []byte(`{
       "productFamily": "Storage",
       "attributes": {
         "volumeApiName": "gp3",
+        "locationType": "AWS Region",
         "regionCode": "unknown"
       }
     },
@@ -51,6 +52,7 @@ var rawEC2JSON = []byte(`{
       "productFamily": "Storage",
       "attributes": {
         "volumeApiName": "gp2",
+        "locationType": "AWS Region",
         "regionCode": "unknown"
       }
     }
