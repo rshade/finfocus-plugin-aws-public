@@ -634,3 +634,89 @@ func TestParseEC2Pricing_EqualRankTieBreaksBySKU(t *testing.T) {
 		}
 	}
 }
+
+// ebsStorage builds an EBS Storage SKU with the attributes the EC2 parser
+// reads. Values are copied from the AmazonEC2 us-east-1 offer; azConfig ""
+// leaves out ebsAzConfiguration, as offers published before Multi-AZ EBS do.
+func ebsStorage(sku, volumeAPIName, azConfig, usageType, usd string) fixtureSKU {
+	attrs := map[string]string{
+		"volumeApiName": volumeAPIName,
+		"usagetype":     usageType,
+		"locationType":  "AWS Region",
+		"regionCode":    "us-east-1",
+		"servicecode":   "AmazonEC2",
+	}
+	if azConfig != "" {
+		attrs["ebsAzConfiguration"] = azConfig
+	}
+	return fixtureSKU{sku: sku, family: "Storage", attrs: attrs, dims: gbMonth(usd)}
+}
+
+// TestParseEC2Pricing_EBSStorageUsesSingleAZBaseRate verifies that each EBS
+// volume type is indexed at its Single-AZ, first-tier list rate.
+//
+// AWS publishes several Storage SKUs per volumeApiName: Multi-AZ gp3 and io2
+// (ebsAzConfiguration "multi-az-1", 2x the rate) and a ".tier2" rate for gp3a
+// and io2a consumed storage over 500 GB. They share the index key, so
+// last-write-wins over random map order priced gp3 at $0.16 instead of $0.08
+// on about half of all runs. Other regions prefix the usage type
+// ("USW2-EBS:..."), so the variant is read from the attributes, not the
+// prefix.
+func TestParseEC2Pricing_EBSStorageUsesSingleAZBaseRate(t *testing.T) {
+	raw := buildPriceList(t, "AmazonEC2", []fixtureSKU{
+		ebsStorage("JG3KUJMBRGHV3N8G", "gp3", "single-az", "EBS:VolumeUsage.gp3", "0.0800000000"),
+		ebsStorage("Y9SPZCTH3G5ANJX5", "gp3", "multi-az-1", "EBS:VolumeUsage.MULTI_AZ_1.gp3", "0.1600000000"),
+		ebsStorage("GP3A-BASE", "gp3a", "single-az", "EBS:VolumeConsumedUsage.gp3a", "0.0800000000"),
+		ebsStorage("GP3A-TIER2", "gp3a", "single-az", "EBS:VolumeConsumedUsage.gp3a.tier2", "0.0600000000"),
+		ebsStorage("USW2-ST1", "st1", "single-az", "USW2-EBS:VolumeUsage.st1", "0.0450000000"),
+		ebsStorage("USW2-ST1-MAZ", "st1", "multi-az-1", "USW2-EBS:VolumeUsage.MULTI_AZ_1.st1", "0.0900000000"),
+		ebsStorage("LEGACY-GP2", "gp2", "", "EBS:VolumeUsage.gp2", "0.1000000000"),
+		ebsStorage("SC1-HIGH", "sc1", "single-az", "EBS:VolumeUsage.sc1", "0.0300000000"),
+		ebsStorage("SC1-LOW", "sc1", "single-az", "EBS:VolumeUsage.sc1", "0.0150000000"),
+	})
+	want := map[string]float64{"gp3": 0.08, "gp3a": 0.08, "st1": 0.045, "gp2": 0.10, "sc1": 0.015}
+
+	for i := range parseRepetitions {
+		c := newParserTestClient()
+		if _, _, err := c.parseEC2Pricing(raw); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		for volType, w := range want {
+			got, ok := c.ebsIndex[volType]
+			if !ok {
+				t.Fatalf("run %d: volume type %q not indexed", i, volType)
+			}
+			if got.RatePerGBMonth != w {
+				t.Fatalf("run %d: %s = %v, want Single-AZ base rate %v", i, volType, got.RatePerGBMonth, w)
+			}
+		}
+	}
+}
+
+// TestIsStandardEBSStorage covers each attribute that marks an EBS Storage SKU
+// as something other than the Single-AZ, first-tier regional rate.
+func TestIsStandardEBSStorage(t *testing.T) {
+	region := func(extra map[string]string) map[string]string {
+		attrs := map[string]string{"locationType": "AWS Region", "usagetype": "EBS:VolumeUsage.gp3"}
+		maps.Copy(attrs, extra)
+		return attrs
+	}
+	tests := []struct {
+		name  string
+		attrs map[string]string
+		want  bool
+	}{
+		{"single-az", region(map[string]string{"ebsAzConfiguration": "single-az"}), true},
+		{"no az attribute", region(nil), true},
+		{"multi-az", region(map[string]string{"ebsAzConfiguration": "multi-az-1"}), false},
+		{"tier2 usage", region(map[string]string{"usagetype": "USW2-EBS:VolumeConsumedUsage.gp3a.tier2"}), false},
+		{"local zone", region(map[string]string{"locationType": "AWS Local Zone"}), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isStandardEBSStorage(tt.attrs); got != tt.want {
+				t.Errorf("isStandardEBSStorage(%v) = %v, want %v", tt.attrs, got, tt.want)
+			}
+		})
+	}
+}

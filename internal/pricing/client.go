@@ -718,18 +718,23 @@ func (c *Client) parseEC2Pricing(data []byte) (string, *PricingMetadata, error) 
 			c.considerEC2Instance(instanceChoices, &pricing, sku, attrs)
 		}
 
-		// EBS Volumes (included in EC2 pricing file)
+		// EBS Volumes (included in EC2 pricing file). Only the Single-AZ,
+		// first-tier SKU is indexed; on a remaining collision the lower rate
+		// wins so the result never depends on map iteration order.
 		if prod.ProductFamily == "Storage" {
 			volType := attrs["volumeApiName"]
-			if volType == "" {
+			if volType == "" || !isStandardEBSStorage(attrs) {
 				continue
 			}
 			rate, unit, found := getOnDemandPrice(&pricing, sku)
 			if found && unit == unitGBMonth {
-				c.ebsIndex[volType] = ebsPrice{
-					Unit:           unit,
-					RatePerGBMonth: rate,
-					Currency:       currencyUSD,
+				prev, exists := c.ebsIndex[volType]
+				if !exists || rate < prev.RatePerGBMonth {
+					c.ebsIndex[volType] = ebsPrice{
+						Unit:           unit,
+						RatePerGBMonth: rate,
+						Currency:       currencyUSD,
+					}
 				}
 			}
 		}
@@ -2342,6 +2347,21 @@ func (c *Client) ElastiCacheOnDemandPricePerHour(instanceType, engine string) (f
 // "<REGION>-NodeUsage:<type>" elsewhere (e.g. "USW2-NodeUsage:cache.t3.micro").
 // Variants insert a qualifier before "NodeUsage" ("USE1-ExtendedSupportYr3-",
 // "USE1-SyncDurability-", "USW2-Outpost-") and are rejected.
+// isStandardEBSStorage reports whether an EBS Storage product carries the
+// list rate for a Single-AZ volume in the region. AWS also publishes Multi-AZ
+// gp3 and io2 storage (ebsAzConfiguration "multi-az-1", billed at 2x) and
+// ".tier2" rates for gp3a and io2a consumed storage over 500 GB under the same
+// volumeApiName. Offers published before Multi-AZ EBS omit ebsAzConfiguration.
+func isStandardEBSStorage(attrs map[string]string) bool {
+	if attrs["locationType"] != locationTypeAWSRegion {
+		return false
+	}
+	if az := attrs["ebsAzConfiguration"]; az != "" && az != "single-az" {
+		return false
+	}
+	return !strings.Contains(attrs["usagetype"], ".tier")
+}
+
 func isStandardCacheNodeUsage(usageType string) bool {
 	prefix, _, found := strings.Cut(usageType, ":")
 	if !found {
