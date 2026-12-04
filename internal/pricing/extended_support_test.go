@@ -56,9 +56,26 @@ func TestParseRDSPricing_IndexesExtendedSupport(t *testing.T) {
 			"Aurora PostgreSQL", "13", "Year 1, Year 2", "vCPU-hour", "0.10"),
 		rdsExtendedSupportRow("APG13ASV2", "ASv2-ExtendedSupport:Yr1-Yr2:AuroraPostgreSQL13",
 			"Aurora PostgreSQL", "13", "Year 1, Year 2", "ACU-Hr", "0.085"),
-		rdsExtendedSupportRow("PG12Y4", "ExtendedSupport:Yr4:PostgreSQL12", "PostgreSQL", "12", "Year 4", "vCPU-hour", "0.40"),
-		rdsExtendedSupportRow("PG13A", "ExtendedSupport:Yr3:PostgreSQL13", "PostgreSQL", "13", "Year 3", "vCPU-hour", "0.25"),
-		rdsExtendedSupportRow("PG13B", "ExtendedSupport:Yr3:PostgreSQL13", "PostgreSQL", "13", "Year 3", "vCPU-hour", "0.20"),
+		rdsExtendedSupportRow("PG12Y4", "ExtendedSupport:Yr4:PostgreSQL12",
+			"PostgreSQL", "12", "Year 4", "vCPU-hour", "0.40"),
+		rdsExtendedSupportRow(
+			"PG13A",
+			"ExtendedSupport:Yr3:PostgreSQL13",
+			"PostgreSQL",
+			"13",
+			"Year 3",
+			"vCPU-hour",
+			"0.25",
+		),
+		rdsExtendedSupportRow(
+			"PG13B",
+			"ExtendedSupport:Yr3:PostgreSQL13",
+			"PostgreSQL",
+			"13",
+			"Year 3",
+			"vCPU-hour",
+			"0.20",
+		),
 	})
 
 	want := map[string]float64{
@@ -106,7 +123,14 @@ func TestParseRDSPricing_KeepsVCPUOfChosenRow(t *testing.T) {
 	} {
 		got, found := c.RDSInstanceVCPU("db.m5.large", tc.engine)
 		if got != tc.want || found != tc.found {
-			t.Errorf("RDSInstanceVCPU(db.m5.large, %s) = (%d, %v), want (%d, %v)", tc.engine, got, found, tc.want, tc.found)
+			t.Errorf(
+				"RDSInstanceVCPU(db.m5.large, %s) = (%d, %v), want (%d, %v)",
+				tc.engine,
+				got,
+				found,
+				tc.want,
+				tc.found,
+			)
 		}
 	}
 }
@@ -177,7 +201,12 @@ func TestParseElastiCachePricing_IndexesExtendedSupport(t *testing.T) {
 		c := initializedParserClient()
 		assertParsedRegion(t, c.parseElastiCachePricing, raw)
 		if !maps.Equal(c.elasticacheExtendedSupportIndex, want) {
-			t.Fatalf("run %d: elasticacheExtendedSupportIndex = %v, want %v", i, c.elasticacheExtendedSupportIndex, want)
+			t.Fatalf(
+				"run %d: elasticacheExtendedSupportIndex = %v, want %v",
+				i,
+				c.elasticacheExtendedSupportIndex,
+				want,
+			)
 		}
 		if got := c.elasticacheIndex["cache.m6g.large:Redis"].HourlyRate; got != 0.149 {
 			t.Fatalf("run %d: standard node rate = %v, want 0.149", i, got)
@@ -186,7 +215,11 @@ func TestParseElastiCachePricing_IndexesExtendedSupport(t *testing.T) {
 			got != 0.238 {
 			t.Fatalf("run %d: Year 3 fee = (%v, %v), want 0.238", i, got, ok)
 		}
-		if _, ok := c.ElastiCacheExtendedSupportPricePerHour("cache.m6g.large", "valkey", ExtendedSupportYears1To2); ok {
+		if _, ok := c.ElastiCacheExtendedSupportPricePerHour(
+			"cache.m6g.large",
+			"valkey",
+			ExtendedSupportYears1To2,
+		); ok {
 			t.Fatalf("run %d: Valkey has no extended support rows but a fee was found", i)
 		}
 	}
