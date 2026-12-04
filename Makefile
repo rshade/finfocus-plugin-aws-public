@@ -121,6 +121,7 @@ test: ## Run all tests
 	@go test -v ./...
 	@bash ./scripts/build-region_test.sh
 	@bash ./scripts/verify-region-binaries_test.sh
+	@bash ./scripts/verify-regions_test.sh
 
 .PHONY: test-race
 test-race: ## Run pricing tests with the race detector (fallback embed unless RACE_TAGS is set)

@@ -6,6 +6,7 @@ set -e
 # Default settings
 QUIET=false
 VERBOSE=false
+SKIP_PRICING=false
 
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
@@ -18,6 +19,10 @@ while [[ $# -gt 0 ]]; do
             VERBOSE=true
             shift
             ;;
+        --skip-pricing)
+            SKIP_PRICING=true
+            shift
+            ;;
         -h|--help)
             cat << EOF
 Usage: $0 [OPTIONS]
@@ -27,6 +32,8 @@ Verify region configuration and generated files for the automated build matrix.
 OPTIONS:
     -q, --quiet     Suppress success messages, only show errors
     -v, --verbose   Show detailed output
+    --skip-pricing  Skip the pricing data file check (for CI jobs where each
+                    region's build already fails on a missing pricing file)
     -h, --help      Show this help message
 
 EXAMPLES:
@@ -158,22 +165,26 @@ done
 
 # Check per-service pricing data files exist (v0.0.12+ format)
 # Services: ec2, s3, rds, eks, lambda, dynamodb, elb, vpc, cloudwatch, elasticache, ecs, efs, rdslicense
-SERVICES=("ec2" "s3" "rds" "eks" "lambda" "dynamodb" "elb" "vpc" "cloudwatch" "elasticache" "ecs" "efs" "rdslicense")
-for region in "${region_array[@]}"; do
-    for service in "${SERVICES[@]}"; do
-        pricing_file="$PRICING_DIR/data/${service}_$region.json"
-        if [[ ! -f "$pricing_file" ]]; then
-            echo "ERROR: Pricing data missing: $pricing_file" >&2
-            exit 1
-        fi
-        if $VERBOSE; then
-            echo "✓ Pricing data exists: $pricing_file"
+if ! $SKIP_PRICING; then
+    SERVICES=("ec2" "s3" "rds" "eks" "lambda" "dynamodb" "elb" "vpc" "cloudwatch" "elasticache" "ecs" "efs" "rdslicense")
+    for region in "${region_array[@]}"; do
+        for service in "${SERVICES[@]}"; do
+            pricing_file="$PRICING_DIR/data/${service}_$region.json"
+            if [[ ! -f "$pricing_file" ]]; then
+                echo "ERROR: Pricing data missing: $pricing_file" >&2
+                exit 1
+            fi
+            if $VERBOSE; then
+                echo "✓ Pricing data exists: $pricing_file"
+            fi
+        done
+        if ! $QUIET; then
+            echo "✓ All service pricing data exists for region: $region"
         fi
     done
-    if ! $QUIET; then
-        echo "✓ All service pricing data exists for region: $region"
-    fi
-done
+elif ! $QUIET; then
+    echo "Skipped pricing data check (--skip-pricing)"
+fi
 
 # Check GoReleaser config exists and has correct build blocks
 if [[ ! -f "$GORELEASER_CONFIG" ]]; then
