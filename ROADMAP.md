@@ -81,6 +81,9 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #515 `build`: `make build-region` and `make build-all-regions` stop on
+  an unknown region instead of building fallback pricing under the region's
+  name, and `scripts/region-tag.sh` is executable. [S]
 - [x] #502 `plugin`: `Name()` and `GetPluginInfo` report the registry name
   `aws-public` from the region binaries and the router, so routing rules and
   `--adapter` written as `aws-public` match. Binary names are unchanged. [S]
