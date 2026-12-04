@@ -115,9 +115,27 @@ The GitHub Actions workflows automatically run generation scripts:
 - **test.yml**: Generates configs before running tests and builds
 - **release.yml**: Generates configs before creating releases
 
-### Sequential Building
+### Region Builds in CI
 
-Due to build image disk constraints, regions are built sequentially:
+`test.yml` builds each region in its own job, so the regions build in
+parallel and each job has a runner's full disk:
+
+1. The `Plan regions` job reads `regions.yaml` with `tools/parse-regions`
+2. One `Build (<region>)` job per region generates that region's pricing,
+   builds all six targets, and checks that no binary is fallback-sized
+3. `Verify regions` runs `make verify-regions` with every region generated
+4. The `Build` job passes only when every region job and `Verify regions`
+   succeeded
+
+Adding a region to `regions.yaml` adds its build job, with no edit to the
+workflow. `scripts/build-region.sh` still has its own region-to-tag table,
+so a new region also needs an entry there until #287 removes it.
+
+### Sequential Building in Releases
+
+Due to build image disk constraints, `release.yml` still builds regions
+sequentially on one runner. #524 moves releases to the same matrix.
+Each release:
 
 1. Generate shared configurations
 2. Build one region at a time
