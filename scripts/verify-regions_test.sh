@@ -52,7 +52,7 @@ package pricing
 EOF
 
     # Create pricing data
-    for svc in ec2 s3 rds eks lambda dynamodb elb; do
+    for svc in ec2 s3 rds eks lambda dynamodb elb vpc cloudwatch elasticache ecs efs rdslicense; do
         touch "$root/internal/pricing/data/${svc}_us-east-1.json"
     done
 

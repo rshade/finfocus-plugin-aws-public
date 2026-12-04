@@ -8,6 +8,8 @@ import (
 
 	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
+
+	"github.com/rshade/finfocus-plugin-aws-public/internal/pricing"
 )
 
 // PricingSpec billing modes describing how each service is charged.
@@ -93,7 +95,7 @@ func (p *AWSPublicPlugin) GetPricingSpec(
 	case serviceLambda:
 		spec = p.lambdaPricingSpec(resource)
 	case serviceRDS:
-		spec = p.rdsPricingSpec(resource)
+		spec = p.rdsPricingSpec(traceID, resource)
 	case serviceDynamoDB:
 		spec = p.dynamoDBPricingSpec(resource)
 	case serviceEKS:
@@ -327,13 +329,23 @@ func (p *AWSPublicPlugin) lambdaPricingSpec(resource *pbc.ResourceDescriptor) *p
 }
 
 // rdsPricingSpec returns the pricing specification for RDS instances.
-func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.PricingSpec {
+func (p *AWSPublicPlugin) rdsPricingSpec(traceID string, resource *pbc.ResourceDescriptor) *pbc.PricingSpec {
 	instanceType := resource.GetSku()
 	tags := pricingTags(resource)
-	engine := resolveRDSEngine(tags).priceList
+	engine := resolveRDSEngine(tags)
+	license := p.parseRDSLicenseModelLogged(traceID, "GetPricingSpec", tags)
 
-	hourlyRate, found := p.pricing.RDSOnDemandPricePerHour(instanceType, engine)
+	rate, found := p.pricing.RDSInstancePrice(pricing.RDSInstanceQuery{
+		InstanceType: instanceType,
+		Engine:       engine.priceList,
+		Edition:      engine.edition,
+		LicenseModel: license.filter,
+	})
 	if !found {
+		lookup := rdsEngineDisplayName(engine.priceList, engine.edition)
+		if license.filter != "" {
+			lookup += " and license model " + license.declared
+		}
 		return &pbc.PricingSpec{
 			Provider:     resource.GetProvider(),
 			ResourceType: resource.GetResourceType(),
@@ -345,33 +357,37 @@ func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.
 			Unit:         unitHour,
 			Description:  fmt.Sprintf(PricingNotFoundTemplate, "RDS instance", instanceType),
 			Source:       sourceAWSPublic,
-			Assumptions:  []string{fmt.Sprintf("Instance type %s with engine %s not found", instanceType, engine)},
+			Assumptions:  []string{fmt.Sprintf("Instance type %s with engine %s not found", instanceType, lookup)},
 		}
 	}
 
+	licenseDetail := describeRDSLicense(engine, license, rate)
+	engineName := rdsEngineDisplayName(engine.priceList, rate.Edition) + licenseDetail.engineSuffix
 	assumptions := []string{
-		fmt.Sprintf("Database engine: %s", engine),
+		fmt.Sprintf("Database engine: %s", engineName),
 		"Single-AZ deployment",
 		"Storage costs billed separately",
 		"Backup storage not included",
 		"Read replicas billed separately",
 	}
-	if line := p.rdsExtendedSupportAssumption(instanceType, tags); line != "" {
+	assumptions = append(assumptions, licenseDetail.assumptions()...)
+	if line := p.rdsExtendedSupportAssumption(instanceType, rate.VCPU, tags); line != "" {
 		assumptions = append(assumptions, line)
 	}
 
 	return &pbc.PricingSpec{
-		Provider:     resource.GetProvider(),
-		ResourceType: resource.GetResourceType(),
-		Sku:          instanceType,
-		Region:       resource.GetRegion(),
-		BillingMode:  billingModePerHour,
-		RatePerUnit:  hourlyRate,
-		Currency:     currencyUSD,
-		Unit:         unitHour,
-		Description:  fmt.Sprintf("RDS %s instance with %s engine", instanceType, engine),
-		Source:       sourceAWSPublic,
-		Assumptions:  assumptions,
+		Provider:       resource.GetProvider(),
+		ResourceType:   resource.GetResourceType(),
+		Sku:            instanceType,
+		Region:         resource.GetRegion(),
+		BillingMode:    billingModePerHour,
+		RatePerUnit:    rate.HourlyRate + rate.LicenseHourly,
+		Currency:       currencyUSD,
+		Unit:           unitHour,
+		Description:    fmt.Sprintf("RDS %s instance with %s engine", instanceType, engineName),
+		Source:         sourceAWSPublic,
+		Assumptions:    assumptions,
+		PluginMetadata: markLicenseOffer(nil, rate.LicenseHourly > 0),
 	}
 }
 

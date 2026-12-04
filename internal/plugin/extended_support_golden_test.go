@@ -68,6 +68,12 @@ func goldenElastiCache(tags map[string]string) *pbc.ResourceDescriptor {
 // Run with -update-golden to rewrite the file from the current output.
 func assertGolden(t *testing.T, name string, msg proto.Message) {
 	t.Helper()
+	assertGoldenIn(t, goldenDir, name, msg)
+}
+
+// assertGoldenIn is assertGolden for golden files kept in dir.
+func assertGoldenIn(t *testing.T, dir, name string, msg proto.Message) {
+	t.Helper()
 	raw, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(msg)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -82,9 +88,9 @@ func assertGolden(t *testing.T, name string, msg proto.Message) {
 	}
 	got.WriteByte('\n')
 
-	path := filepath.Join(goldenDir, name+".json")
+	path := filepath.Join(dir, name+".json")
 	if *updateGolden {
-		if err = os.MkdirAll(goldenDir, 0o750); err != nil {
+		if err = os.MkdirAll(dir, 0o750); err != nil {
 			t.Fatalf("mkdir: %v", err)
 		}
 		if err = os.WriteFile(path, got.Bytes(), 0o600); err != nil {

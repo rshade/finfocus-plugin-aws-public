@@ -1,7 +1,6 @@
 package pricing
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -127,21 +126,6 @@ func (c *Client) warnSlowLookup(resourceType, key string, start time.Time) {
 			Dur("elapsed", elapsed).
 			Msg("pricing lookup took too long")
 	}
-}
-
-// RDSInstanceVCPU returns the vCPU count of the Price List row that supplies
-// the indexed hourly rate for instanceType and engine.
-// engine is the Price List name, for example "PostgreSQL".
-// Returns (0, false) when the instance is not indexed or its row has no vCPU.
-func (c *Client) RDSInstanceVCPU(instanceType, engine string) (int, bool) {
-	if err := c.init(); err != nil {
-		return 0, false
-	}
-	price, found := c.rdsInstanceIndex[fmt.Sprintf("%s/%s", instanceType, engine)]
-	if !found || price.VCPU <= 0 {
-		return 0, false
-	}
-	return price.VCPU, true
 }
 
 // RDSExtendedSupportRate returns the RDS extended support fee per vCPU-hour

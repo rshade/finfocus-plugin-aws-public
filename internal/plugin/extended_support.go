@@ -19,6 +19,7 @@ const (
 	breakdownCompute         = "compute"
 	breakdownStorage         = "storage"
 	breakdownExtendedSupport = "extended_support"
+	breakdownLicense         = "license"
 )
 
 // extendedSupportRequest is the extended support input of one request.
@@ -120,7 +121,9 @@ func skippedFee(year pricing.ExtendedSupportYear, reason string) extendedSupport
 func (p *AWSPublicPlugin) rdsExtendedSupportFee(
 	req extendedSupportRequest,
 	engine rdsEngine,
-	instanceType, engineVersion string,
+	instanceType string,
+	vcpu int,
+	engineVersion string,
 ) extendedSupportFee {
 	var none extendedSupportFee
 	if !req.requested {
@@ -138,8 +141,7 @@ func (p *AWSPublicPlugin) rdsExtendedSupportFee(
 		return skippedFee(req.year,
 			fmt.Sprintf("no price published for %s %s in year %s", engine.priceList, version, req.year))
 	}
-	vcpu, found := p.pricing.RDSInstanceVCPU(instanceType, engine.priceList)
-	if !found {
+	if vcpu <= 0 {
 		return skippedFee(req.year, "vCPU count unknown for "+instanceType)
 	}
 	return extendedSupportFee{
@@ -154,14 +156,19 @@ func (p *AWSPublicPlugin) rdsExtendedSupportFee(
 }
 
 // rdsExtendedSupportAssumption is the GetPricingSpec assumption line for an
-// RDS request, or "" when the fee was not requested. GetPricingSpec returns
-// no error for a bad input, so an unknown year is stated as not priced.
-func (p *AWSPublicPlugin) rdsExtendedSupportAssumption(instanceType string, tags map[string]string) string {
+// RDS request, or "" when the fee was not requested. vcpu is the vCPU count of
+// the priced instance row. GetPricingSpec returns no error for a bad input, so
+// an unknown year is stated as not priced.
+func (p *AWSPublicPlugin) rdsExtendedSupportAssumption(
+	instanceType string,
+	vcpu int,
+	tags map[string]string,
+) string {
 	req, err := parseExtendedSupportRequest(tags)
 	if err != nil {
 		return "Extended support not priced: " + err.Error()
 	}
-	fee := p.rdsExtendedSupportFee(req, resolveRDSEngine(tags), instanceType, tags[tagEngineVersion])
+	fee := p.rdsExtendedSupportFee(req, resolveRDSEngine(tags), instanceType, vcpu, tags[tagEngineVersion])
 	return fee.pricingSpecAssumption("vCPU")
 }
 

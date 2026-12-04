@@ -84,11 +84,13 @@ type PricingClient interface {
 	// Returns (price, true) if found, (0, false) if not found.
 	S3PricePerGBMonth(storageClass string) (float64, bool)
 
-	// RDSOnDemandPricePerHour returns hourly rate for an RDS instance
-	// instanceType: e.g., "db.t3.medium"
-	// engine: normalized engine name, e.g., "MySQL", "PostgreSQL"
-	// Returns (price, true) if found, (0, false) if not found.
-	RDSOnDemandPricePerHour(instanceType, engine string) (float64, bool)
+	// RDSInstancePrice returns the rate of the RDS instance variant that
+	// matches q: the instance class, the Price List engine (e.g. "MySQL",
+	// "SQL Server"), and optional edition and license model filters. With no
+	// filters the default preference applies: License included, then
+	// Marketplace, then no license, then bring-your-own; Standard editions
+	// first. Returns (rate, true) if found, (zero, false) if not.
+	RDSInstancePrice(q RDSInstanceQuery) (RDSInstanceRate, bool)
 
 	// RDSStoragePricePerGBMonth returns monthly rate per GB for RDS storage.
 	// volumeType: e.g., "gp2", "gp3", "io1"
@@ -171,11 +173,6 @@ type PricingClient interface {
 	// Returns (price, true) if found, (0, false) if not found.
 	ElastiCacheOnDemandPricePerHour(instanceType, engine string) (float64, bool)
 
-	// RDSInstanceVCPU returns the vCPU count of the Price List row behind the
-	// RDSOnDemandPricePerHour rate for instanceType and engine.
-	// Returns (count, true) if found, (0, false) if not found.
-	RDSInstanceVCPU(instanceType, engine string) (int, bool)
-
 	// RDSExtendedSupportRate returns the RDS extended support fee per vCPU-hour
 	// for an engine (Price List name, e.g. "PostgreSQL"), an engine version
 	// matched to a published major version, and a pricing year.
@@ -238,11 +235,15 @@ type Client struct {
 	s3Index  map[string]s3Price
 
 	// RDS pricing indexes (key: "instanceType/engine" for instances, "volumeType" for storage)
-	rdsInstanceIndex map[string]rdsInstancePrice
+	rdsInstanceIndex map[string][]RDSInstanceVariant
 	rdsStorageIndex  map[string]rdsStoragePrice
 
 	// RDS extended support fee per vCPU-hour (key: "engine/majorVersion/year")
 	rdsExtendedSupportIndex map[string]float64
+
+	// SQL Server and Windows license fees on unbundled RDS classes (key:
+	// operation, e.g. "CreateDBInstance:0012")
+	rdsLicenseFees map[string]RDSLicenseFee
 
 	// EKS pricing (single cluster rate)
 	eksPricing *eksPrice
@@ -299,6 +300,7 @@ type Client struct {
 	metaElastiCache pricingRecord
 	metaECS         pricingRecord
 	metaEFS         pricingRecord
+	metaRDSLicense  pricingRecord
 }
 
 // NewClient creates a Client from embedded rawPricingJSON.
@@ -330,10 +332,11 @@ func (c *Client) init() error { //nolint:gocognit,gocyclo,cyclop,funlen // one p
 		c.ec2Index = make(map[string]ec2Price, 100000)                       // ~90k EC2 products
 		c.ebsIndex = make(map[string]ebsPrice, 50)                           // ~20-30 volume types
 		c.s3Index = make(map[string]s3Price, 100)                            // ~50-100 storage classes
-		c.rdsInstanceIndex = make(map[string]rdsInstancePrice, 5000)         // instance×engine combos
+		c.rdsInstanceIndex = make(map[string][]RDSInstanceVariant, 5000)     // instance×engine combos
 		c.rdsStorageIndex = make(map[string]rdsStoragePrice, 100)            // storage types
 		c.elasticacheIndex = make(map[string]elasticacheInstancePrice, 1000) // node×engine combos
 		c.rdsExtendedSupportIndex = make(map[string]float64, 32)             // engine×major×year
+		c.rdsLicenseFees = make(map[string]RDSLicenseFee, 16)                // one per SQL Server operation
 		c.elasticacheExtendedSupportIndex = make(map[string]float64, 200)    // node×engine×year
 		c.fargateRates = make(map[string]FargateRates, 2)                    // x86_64 and arm64
 
@@ -465,6 +468,13 @@ func (c *Client) init() error { //nolint:gocognit,gocyclo,cyclop,funlen // one p
 		wg.Go(func() {
 			if _, err := c.parseEFSPricing(rawEFSJSON); err != nil {
 				c.logger.Error().Err(err).Msg("failed to parse EFS pricing")
+			}
+		})
+
+		// 13. Parse the SQL Server license fees for unbundled RDS classes
+		wg.Go(func() {
+			if _, err := c.parseRDSLicensePricing(rawRDSLicenseJSON); err != nil {
+				c.logger.Error().Err(err).Msg("failed to parse RDS license fee pricing")
 			}
 		})
 
@@ -608,6 +618,12 @@ func (c *Client) init() error { //nolint:gocognit,gocyclo,cyclop,funlen // one p
 		// Fargate pricing validation
 		if len(c.fargateRates) == 0 {
 			c.logger.Warn().Str("region", c.region).Msg("Fargate pricing not loaded")
+		}
+
+		// RDS license fee validation: without it, unbundled SQL Server classes
+		// are priced without their license and say so in billing_detail.
+		if len(c.rdsLicenseFees) == 0 {
+			c.logger.Warn().Str("region", c.region).Msg("RDS SQL Server license fees not loaded")
 		}
 
 		// EFS pricing validation
@@ -957,12 +973,6 @@ func (c *Client) parseRDSPricing(data []byte) (string, error) { //nolint:gocogni
 			Msg("RDS pricing data has unexpected offerCode")
 	}
 
-	type instanceChoice struct {
-		price rdsInstancePrice
-		rank  int
-	}
-	instanceChoices := make(map[string]instanceChoice)
-
 	var region string
 	for sku, prod := range pricing.Products {
 		attrs := prod.Attributes
@@ -984,18 +994,19 @@ func (c *Client) parseRDSPricing(data []byte) (string, error) { //nolint:gocogni
 				if !found || !isHourlyUnit(unit) {
 					continue
 				}
-				prev, seen := instanceChoices[key]
-				if !seen || rank < prev.rank || (rank == prev.rank && rate < prev.price.HourlyRate) {
-					instanceChoices[key] = instanceChoice{
-						price: rdsInstancePrice{
-							Unit:       unit,
-							HourlyRate: rate,
-							Currency:   currencyUSD,
-							VCPU:       positiveInt(attrs["vcpu"]),
-						},
-						rank: rank,
-					}
-				}
+				c.rdsInstanceIndex[key] = append(c.rdsInstanceIndex[key], RDSInstanceVariant{
+					LicenseModel: attrs["licenseModel"],
+					Edition:      attrs["databaseEdition"],
+					Rank:         rank,
+					HourlyRate:   rate,
+					VCPU:         positiveInt(attrs["vcpu"]),
+					SKU:          sku,
+					Unbundled:    attrs["unbundledLicensing"] == "TRUE",
+
+					Operation:         attrs["operation"],
+					WindowsMultiplier: windowsLicenseMultiplier(attrs["windowslicensemultiplier"]),
+					InstanceUsage:     isRDSInstanceUsage(attrs["usagetype"]),
+				})
 			}
 		}
 
@@ -1028,9 +1039,6 @@ func (c *Client) parseRDSPricing(data []byte) (string, error) { //nolint:gocogni
 		}
 	}
 
-	for key, choice := range instanceChoices {
-		c.rdsInstanceIndex[key] = choice.price
-	}
 	return region, nil
 }
 
@@ -1088,9 +1096,9 @@ func rdsInstanceVariantRank(attrs map[string]string) (int, bool) {
 
 	licenseRank := 3
 	switch attrs["licenseModel"] {
-	case "License included":
+	case RDSLicenseIncluded:
 		licenseRank = 0
-	case "Marketplace":
+	case RDSLicenseMarketplace:
 		licenseRank = 1
 	case "No license required", "":
 		licenseRank = 2
@@ -1862,33 +1870,13 @@ func (c *Client) S3PricePerGBMonth(storageClass string) (float64, bool) {
 	return price.RatePerGBMonth, true
 }
 
-// RDSOnDemandPricePerHour returns hourly rate for an RDS instance
-// instanceType: e.g., "db.t3.medium"
-// engine: normalized engine name, e.g., "MySQL", "PostgreSQL"
-func (c *Client) RDSOnDemandPricePerHour(instanceType, engine string) (float64, bool) {
-	start := time.Now()
-	defer func() {
-		elapsed := time.Since(start)
-		if elapsed > 50*time.Millisecond {
-			c.logger.Warn().
-				Str("resource_type", "RDS").
-				Str("instance_type", instanceType).
-				Str("engine", engine).
-				Dur("elapsed", elapsed).
-				Msg("pricing lookup took too long")
-		}
-	}()
-
+// RDSInstancePrice returns the rate of the RDS instance variant that matches q.
+// See PricingClient.RDSInstancePrice.
+func (c *Client) RDSInstancePrice(q RDSInstanceQuery) (RDSInstanceRate, bool) {
 	if err := c.init(); err != nil {
-		return 0, false
+		return RDSInstanceRate{}, false
 	}
-
-	key := fmt.Sprintf("%s/%s", instanceType, engine)
-	price, found := c.rdsInstanceIndex[key]
-	if !found {
-		return 0, false
-	}
-	return price.HourlyRate, true
+	return SelectRDSInstanceRate(c.rdsInstanceIndex[q.InstanceType+"/"+q.Engine], q, c.rdsLicenseFees)
 }
 
 // RDSStoragePricePerGBMonth returns monthly rate per GB for RDS storage.

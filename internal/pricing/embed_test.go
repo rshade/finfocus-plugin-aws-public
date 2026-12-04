@@ -168,6 +168,7 @@ func TestEmbeddedData_AllServicesValid(t *testing.T) {
 		{"DynamoDB", rawDynamoDBJSON},
 		{"ELB", rawELBJSON},
 		{"EFS", rawEFSJSON},
+		{"RDSLicense", rawRDSLicenseJSON},
 	}
 
 	for _, svc := range services {

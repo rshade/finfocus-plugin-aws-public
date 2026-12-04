@@ -1,0 +1,4 @@
+{
+  "currency": "USD",
+  "billing_detail": "RDS SQL Server Express instance type \"db.m5.large\" not found in pricing data"
+}

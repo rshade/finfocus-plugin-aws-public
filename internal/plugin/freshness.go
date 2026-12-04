@@ -3,6 +3,7 @@ package plugin
 import (
 	"maps"
 	"strings"
+	"time"
 
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 
@@ -19,7 +20,38 @@ const (
 	// before the response is returned. "ok" means an embedded rate was read.
 	metadataKeyEmbeddedLookup = "embedded_lookup"
 	embeddedLookupOK          = "ok"
+
+	// metadataKeyLicenseOffer is set by the RDS estimate and pricing spec when
+	// the AmazonRDSOCPULicenseFees offer priced part of the rate. It is removed
+	// before the response is returned; freshness then reports the older of
+	// the two offers.
+	metadataKeyLicenseOffer = "license_offer"
 )
+
+// markLicenseOffer records in meta that the RDS license offer was used, and
+// returns meta (a new map when meta is nil). It returns meta unchanged when
+// used is false.
+func markLicenseOffer(meta map[string]string, used bool) map[string]string {
+	if !used {
+		return meta
+	}
+	if meta == nil {
+		meta = map[string]string{}
+	}
+	meta[metadataKeyLicenseOffer] = pricing.ServiceRDSLicense
+	return meta
+}
+
+// takeExtraOffer removes the license offer mark from meta and returns the
+// offer it named, or "". It reports whether meta is now empty.
+func takeExtraOffer(meta map[string]string) (string, bool) {
+	offer, ok := meta[metadataKeyLicenseOffer]
+	if !ok {
+		return "", false
+	}
+	delete(meta, metadataKeyLicenseOffer)
+	return offer, len(meta) == 0
+}
 
 // pricingFileForService maps a detected service to the embedded offer that
 // priced it. EBS and ASG use the EC2 file. Elastic IP uses the VPC file.
@@ -67,10 +99,17 @@ func (p *AWSPublicPlugin) stampProjectedFreshness(
 	serviceType string,
 	priced bool,
 ) {
-	if !priced || resp == nil || p.pricing == nil {
+	if resp == nil {
 		return
 	}
-	meta, ok := p.freshnessMeta(serviceType)
+	extra, empty := takeExtraOffer(resp.GetMetadata())
+	if empty {
+		resp.Metadata = nil
+	}
+	if !priced || p.pricing == nil {
+		return
+	}
+	meta, ok := p.freshnessMeta(serviceType, extra)
 	if !ok {
 		return
 	}
@@ -83,10 +122,17 @@ func (p *AWSPublicPlugin) stampProjectedFreshness(
 // stampSpecFreshness sets PricingSpec.plugin_metadata when the spec came
 // from an embedded rate. Unsupported, zero-cost, and not-found specs are skipped.
 func (p *AWSPublicPlugin) stampSpecFreshness(spec *pbc.PricingSpec, serviceType string) {
+	if spec == nil {
+		return
+	}
+	extra, empty := takeExtraOffer(spec.GetPluginMetadata())
+	if empty {
+		spec.PluginMetadata = nil
+	}
 	if !specUsedEmbeddedRate(spec) || p.pricing == nil {
 		return
 	}
-	meta, ok := p.freshnessMeta(serviceType)
+	meta, ok := p.freshnessMeta(serviceType, extra)
 	if !ok {
 		return
 	}
@@ -96,11 +142,27 @@ func (p *AWSPublicPlugin) stampSpecFreshness(spec *pbc.PricingSpec, serviceType 
 	applyFreshness(spec.GetPluginMetadata(), meta)
 }
 
-func (p *AWSPublicPlugin) freshnessMeta(serviceType string) (pricing.PricingMetadata, bool) {
+// freshnessMeta returns the snapshot of the offer that priced serviceType.
+// When extra names a second offer that priced part of the rate, the older
+// of the two is returned, so pricing_as_of is never newer than any rate used.
+func (p *AWSPublicPlugin) freshnessMeta(serviceType, extra string) (pricing.PricingMetadata, bool) {
 	file := pricingFileForService(serviceType)
 	if serviceType == serviceNATGW {
 		file = p.pricing.NATGatewayOffer()
 	}
+	meta, ok := p.offerMeta(file)
+	if !ok {
+		return pricing.PricingMetadata{}, false
+	}
+	if other, found := p.offerMeta(extra); found && publishedBefore(other, meta) {
+		return other, true
+	}
+	return meta, true
+}
+
+// offerMeta returns the snapshot of one embedded offer file, and false when
+// the file is unknown or carries neither a date nor a version.
+func (p *AWSPublicPlugin) offerMeta(file string) (pricing.PricingMetadata, bool) {
 	if file == "" {
 		return pricing.PricingMetadata{}, false
 	}
@@ -109,6 +171,14 @@ func (p *AWSPublicPlugin) freshnessMeta(serviceType string) (pricing.PricingMeta
 		return pricing.PricingMetadata{}, false
 	}
 	return meta, true
+}
+
+// publishedBefore reports whether a was published before b. A date that does
+// not parse is never older.
+func publishedBefore(a, b pricing.PricingMetadata) bool {
+	at, errA := time.Parse(time.RFC3339, a.PublicationDate)
+	bt, errB := time.Parse(time.RFC3339, b.PublicationDate)
+	return errA == nil && errB == nil && at.Before(bt)
 }
 
 // specUsedEmbeddedRate reports that a pricing spec looked up a rate.

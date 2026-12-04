@@ -1,0 +1,16 @@
+{
+  "unit_price": 1.02,
+  "currency": "USD",
+  "cost_per_month": 746.9,
+  "billing_detail": "RDS db.m7i.xlarge SQL Server Standard (License included), 730 hrs/month + 20GB gp2 storage + SQL Server and Windows license, 4 vCPU x $0.1660/vCPU-hr (license model defaulted to License included, storage type defaulted, size defaulted to 20GB)",
+  "growth_type": "GROWTH_TYPE_NONE",
+  "metadata": {
+    "defaults_applied": "license_model=license-included,storage_type=gp2,storage_size=20",
+    "estimate_quality": "medium"
+  },
+  "cost_breakdown": {
+    "compute": 259.88000000000005,
+    "license": 484.71999999999997,
+    "storage": 2.3000000000000003
+  }
+}

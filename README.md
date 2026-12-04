@@ -158,6 +158,74 @@ Each region has its own binary to minimize size and ensure accurate pricing:
 - Load balancer type auto-detected from SKU (contains "alb"/"nlb") or defaults to ALB
 - Tag requirements: `lcu_per_hour` (ALB) or `nlcu_per_hour` (NLB), or generic `capacity_units`
 
+**RDS instances:**
+
+- Monthly cost: `hourly_rate × 730 + storage_rate × storage_gb`.
+- The `engine` input selects the Price List engine and edition. Engine
+  values follow the AWS `CreateDBInstance` names, case-insensitive:
+
+  | `engine` | Priced as |
+  | --- | --- |
+  | `mysql`, `postgres`, `mariadb` | MySQL, PostgreSQL, MariaDB |
+  | `oracle-ee`, `oracle-ee-cdb` | Oracle Enterprise |
+  | `oracle-se2`, `oracle-se2-cdb` | Oracle Standard Two |
+  | `sqlserver-ee`, `sqlserver-se`, `sqlserver-web`, `sqlserver-ex` | SQL Server Enterprise, Standard, Web, Express |
+  | `sqlserver-dev-ee` | SQL Server Enterprise Developer |
+  | `db2-se`, `db2-ae`, `db2-ce` | Db2 Standard, Advanced, Community |
+  | `oracle`, `sqlserver` | that engine, with the default edition |
+
+- With no engine, or an engine the plugin does not price (Aurora, RDS
+  Custom), the estimate uses MySQL and says the engine was defaulted.
+- `licenseModel` (alias `license_model`) selects the license model:
+
+  | `licenseModel` | Priced as |
+  | --- | --- |
+  | `license-included` | License included |
+  | `bring-your-own-license` | Bring your own license |
+  | `bring-your-own-media` | Bring your own media (SQL Server) |
+  | `marketplace-license` | Marketplace (Db2) |
+  | `general-public-license`, `postgresql-license` | the engine's only model |
+
+  Values are case-insensitive. In practice the choice changes Oracle
+  Standard Two prices: License included and bring-your-own-license are both
+  sold, and the license is about half the License included rate.
+- With no `licenseModel`, or the Pulumi placeholder for a value not yet
+  known, the default is License included, then Marketplace, then
+  bring-your-own; with no edition named, Standard editions come first. When
+  the class and edition sell more than one model, `billing_detail` says
+  `license model defaulted to <model>` and `defaults_applied` records
+  `license_model=<value>`.
+- Any other `licenseModel` value keeps the default model, adds
+  `licenseModel "<value>" not recognized; default license model used` to
+  `billing_detail`, and logs a warning.
+- For Oracle, SQL Server, and Db2, `billing_detail` names the edition and
+  model, for example `RDS db.m5.large Oracle Standard Two (License included)`.
+- When the License included rate has a cheaper bring-your-own-license twin
+  for the same class and edition, `cost_breakdown` splits the instance cost
+  into `compute` and `license` (the rate difference × 730), next to
+  `storage`.
+- A class not sold for the engine, edition, and declared model returns $0
+  with `billing_detail` naming them, for example
+  `RDS Oracle Enterprise (license model license-included) instance type "db.m5.large" not found in pricing data`.
+  `GetActualCost` returns no results for it. No other model is used
+  instead.
+- SQL Server on seventh and eighth generation classes (m7i, r7i, m8i, r8i,
+  m8id, r8id, m8a, r8a, x2m) bills the license separately from the
+  instance. The estimate adds it from the AWS RDS license fee offer:
+  `vCPU × (SQL Server rate + Windows rate)` per hour. Bring your own media
+  and Developer editions pay only the Windows rate. `unit_price` includes
+  it, `cost_breakdown.license` shows it, and `billing_detail` names it, for
+  example `+ SQL Server and Windows license, 4 vCPU x $0.1660/vCPU-hr`.
+  - The fee is billed on the class's own vCPU count. Below 4 vCPU the
+    detail adds `(Microsoft 4-vCPU SQL Server license minimum may apply)`.
+  - When the offer has no rate for the class, the estimate uses the
+    instance rate alone and says
+    `(SQL Server license billed separately on this instance class; not included)`.
+  - `pricing_as_of` is then the older of the two offers' dates.
+- Recommendations compare full hourly rates, license included, for classes
+  of the same engine, edition, and license model. They skip Aurora, and skip a class whose SQL Server license rate is
+  missing.
+
 **RDS and ElastiCache extended support:**
 
 AWS charges an extended support fee for engine major versions past their
@@ -464,7 +532,7 @@ message ResourceDescriptor {
 
 Accepted names, by service:
 
-- RDS: `storageType`, `allocatedStorage`, `multiAz`, `engineVersion`, `supportType`, `extendedSupportYear`
+- RDS: `storageType`, `allocatedStorage`, `multiAz`, `engineVersion`, `supportType`, `extendedSupportYear`, `licenseModel`
 - DynamoDB: `billingMode`, `readCapacity`, `writeCapacity`
 - ElastiCache: `nodeType`, `numCacheNodes`, `supportType`, `extendedSupportYear`
 - Lambda: `memorySize`, `architectures`

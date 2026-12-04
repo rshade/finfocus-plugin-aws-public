@@ -29,6 +29,9 @@ var serviceConfig = map[string]string{
 	"AmazonElastiCache": "elasticache",
 	"AmazonECS":         "ecs",
 	"AmazonEFS":         "efs",
+	// AmazonRDSOCPULicenseFees holds the per-vCPU SQL Server and Windows
+	// license fees that RDS bills separately on unbundled SQL Server classes.
+	"AmazonRDSOCPULicenseFees": "rdslicense",
 }
 
 // main is the program entry point that fetches AWS pricing data per service.
@@ -44,7 +47,7 @@ func main() {
 	outDir := flag.String("out-dir", "./data", "Output directory")
 	service := flag.String(
 		"service",
-		"AmazonEC2,AmazonS3,AWSLambda,AmazonRDS,AmazonEKS,AmazonDynamoDB,AWSELB,AmazonVPC,AmazonCloudWatch,AmazonElastiCache,AmazonECS,AmazonEFS",
+		"AmazonEC2,AmazonS3,AWSLambda,AmazonRDS,AmazonEKS,AmazonDynamoDB,AWSELB,AmazonVPC,AmazonCloudWatch,AmazonElastiCache,AmazonECS,AmazonEFS,AmazonRDSOCPULicenseFees",
 		"AWS Service Codes (comma-separated)",
 	)
 	dummy := flag.Bool("dummy", false, "DEPRECATED: ignored, real data is always fetched")

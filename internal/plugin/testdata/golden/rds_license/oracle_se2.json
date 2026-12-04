@@ -1,0 +1,22 @@
+{
+  "unit_price": 0.438,
+  "currency": "USD",
+  "cost_per_month": 322.04,
+  "billing_detail": "RDS db.m5.large Oracle Standard Two (License included), 730 hrs/month + 20GB gp2 storage (license model defaulted to License included, storage type defaulted, size defaulted to 20GB)",
+  "impact_metrics": [
+    {
+      "kind": "METRIC_KIND_CARBON_FOOTPRINT",
+      "unit": "gCO2e"
+    }
+  ],
+  "growth_type": "GROWTH_TYPE_NONE",
+  "metadata": {
+    "defaults_applied": "license_model=license-included,storage_type=gp2,storage_size=20",
+    "estimate_quality": "medium"
+  },
+  "cost_breakdown": {
+    "compute": 124.82999999999998,
+    "license": 194.91000000000003,
+    "storage": 2.3000000000000003
+  }
+}

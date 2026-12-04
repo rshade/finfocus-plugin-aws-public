@@ -62,16 +62,24 @@ func buildPriceList(t *testing.T, offerCode string, skus []fixtureSKU) []byte {
 	return raw
 }
 
+// defaultRDSRate returns the hourly rate a query with no edition or license
+// model filter selects for an index key ("class/engine"), or 0.
+func defaultRDSRate(c *Client, key string) float64 {
+	rate, _ := SelectRDSInstanceRate(c.rdsInstanceIndex[key], RDSInstanceQuery{}, c.rdsLicenseFees)
+	return rate.HourlyRate
+}
+
 func newParserTestClient() *Client {
 	return &Client{
 		logger:           zerolog.Nop(),
 		ec2Index:         make(map[string]ec2Price),
 		ebsIndex:         make(map[string]ebsPrice),
-		rdsInstanceIndex: make(map[string]rdsInstancePrice),
+		rdsInstanceIndex: make(map[string][]RDSInstanceVariant),
 		rdsStorageIndex:  make(map[string]rdsStoragePrice),
 		elasticacheIndex: make(map[string]elasticacheInstancePrice),
 
 		rdsExtendedSupportIndex:         make(map[string]float64),
+		rdsLicenseFees:                  make(map[string]RDSLicenseFee),
 		elasticacheExtendedSupportIndex: make(map[string]float64),
 	}
 }
@@ -300,7 +308,7 @@ func TestParseRDSPricing_InstanceVariantsResolveDeterministically(t *testing.T) 
 		c := newParserTestClient()
 		assertParsedRegion(t, c.parseRDSPricing, raw)
 		for key, w := range want {
-			if got := c.rdsInstanceIndex[key].HourlyRate; got != w {
+			if got := defaultRDSRate(c, key); got != w {
 				t.Fatalf("run %d: %s = %v, want %v", i, key, got, w)
 			}
 		}
@@ -330,7 +338,7 @@ func TestRDSInstanceVariantRank_BringYourOwnWhenNoLicenseIncluded(t *testing.T) 
 	for i := range parseRepetitions {
 		c := newParserTestClient()
 		assertParsedRegion(t, c.parseRDSPricing, raw)
-		if got := c.rdsInstanceIndex["db.m5.large/Oracle"].HourlyRate; got != 0.171 {
+		if got := defaultRDSRate(c, "db.m5.large/Oracle"); got != 0.171 {
 			t.Fatalf("run %d: Oracle BYOL-only = %v, want Standard Two rate 0.171", i, got)
 		}
 	}

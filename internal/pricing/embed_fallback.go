@@ -1035,3 +1035,57 @@ var rawEFSJSON = []byte(`{
     }
   }
 }`)
+
+// rawRDSLicenseJSON contains minimal AmazonRDSOCPULicenseFees data for
+// development/testing: the SQL Server Standard (:0012) license and Windows
+// rows and the Standard bring-your-own-media (:0052) Windows row, at the
+// us-east-1 rates.
+var rawRDSLicenseJSON = []byte(`{
+  "formatVersion": "v1.0",
+  "disclaimer": "Fallback data for development/testing only",
+  "offerCode": "AmazonRDSOCPULicenseFees",
+  "version": "fallback",
+  "publicationDate": "2024-01-01T00:00:00Z",
+  "products": {
+    "SKU_RDSLIC_SQL_SE": {
+      "sku": "SKU_RDSLIC_SQL_SE",
+      "productFamily": "Optimized License",
+      "attributes": {"usagetype": "SQLServerLicenseUsage", "operation": "CreateDBInstance:0012", "locationType": "AWS Region", "regionCode": "unknown", "databaseEdition": "Standard", "licenseType": "SQLServer"}
+    },
+    "SKU_RDSLIC_WIN_SE": {
+      "sku": "SKU_RDSLIC_WIN_SE",
+      "productFamily": "Optimized License",
+      "attributes": {"usagetype": "WindowsOSLicenseUsage", "operation": "CreateDBInstance:0012", "locationType": "AWS Region", "regionCode": "unknown", "databaseEdition": "Standard", "licenseType": "Windows"}
+    },
+    "SKU_RDSLIC_WIN_SE_BYOM": {
+      "sku": "SKU_RDSLIC_WIN_SE_BYOM",
+      "productFamily": "Optimized License",
+      "attributes": {"usagetype": "WindowsOSLicenseUsage", "operation": "CreateDBInstance:0052", "locationType": "AWS Region", "regionCode": "unknown", "databaseEdition": "Standard", "licenseType": "Windows"}
+    }
+  },
+  "terms": {
+    "OnDemand": {
+      "SKU_RDSLIC_SQL_SE": {
+        "SKU_RDSLIC_SQL_SE.TERM": {
+          "priceDimensions": {
+            "SKU_RDSLIC_SQL_SE.TERM.DIM": {"unit": "vCPU-Hour", "pricePerUnit": {"USD": "0.1200000000"}}
+          }
+        }
+      },
+      "SKU_RDSLIC_WIN_SE": {
+        "SKU_RDSLIC_WIN_SE.TERM": {
+          "priceDimensions": {
+            "SKU_RDSLIC_WIN_SE.TERM.DIM": {"unit": "vCPU-Hour", "pricePerUnit": {"USD": "0.0460000000"}}
+          }
+        }
+      },
+      "SKU_RDSLIC_WIN_SE_BYOM": {
+        "SKU_RDSLIC_WIN_SE_BYOM.TERM": {
+          "priceDimensions": {
+            "SKU_RDSLIC_WIN_SE_BYOM.TERM.DIM": {"unit": "vCPU-Hour", "pricePerUnit": {"USD": "0.0460000000"}}
+          }
+        }
+      }
+    }
+  }
+}`)

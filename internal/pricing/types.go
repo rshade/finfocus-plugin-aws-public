@@ -65,16 +65,103 @@ type s3Price struct {
 	Currency       string
 }
 
-// rdsInstancePrice represents the hourly compute cost for RDS instances.
-type rdsInstancePrice struct {
-	Unit       string
+// Price List licenseModel values for RDS instance rows.
+const (
+	RDSLicenseIncluded    = "License included"
+	RDSLicenseBYOL        = "Bring your own license"
+	RDSLicenseBYOM        = "Bring your own media"
+	RDSLicenseMarketplace = "Marketplace"
+)
+
+// RDSInstanceVariant is one eligible Single-AZ "Database Instance" Price List
+// row for an instance class and engine. AWS publishes several rows per class
+// and engine for Oracle, SQL Server and Db2, one per license model and
+// edition; the index keeps all of them.
+type RDSInstanceVariant struct {
+	// LicenseModel is the Price List licenseModel, for example
+	// "License included" or "Bring your own license".
+	LicenseModel string
+	// Edition is the Price List databaseEdition, for example "Standard Two".
+	// It is empty for engines without editions.
+	Edition string
+	// Rank is the default preference from rdsInstanceVariantRank; lower wins.
+	Rank int
+	// HourlyRate is the on-demand USD rate per instance hour.
 	HourlyRate float64
-	Currency   string
-	// VCPU is the vcpu attribute of the same Price List row as HourlyRate.
-	// It is 0 when the row has no positive integer vcpu. The count is kept per
-	// row because it varies by engine for some classes (SQL Server reports
-	// fewer vCPUs than MySQL for several db.m7i sizes).
+	// VCPU is the row's vcpu attribute, 0 when it is not a positive integer.
+	// It varies by engine for some classes (SQL Server reports fewer vCPUs
+	// than MySQL from 2xlarge up on several Intel classes).
 	VCPU int
+	// SKU is the Price List product SKU, the last tie-break.
+	SKU string
+	// Unbundled is true for rows with unbundledLicensing "TRUE": the SQL
+	// Server license is billed separately from this instance rate.
+	Unbundled bool
+	// Operation is the row's operation ("CreateDBInstance:0012"), which keys
+	// its SQL Server and Windows license fees in AmazonRDSOCPULicenseFees.
+	Operation string
+	// WindowsMultiplier is the row's windowslicensemultiplier, 1 when absent
+	// or invalid.
+	WindowsMultiplier float64
+	// InstanceUsage is true for an "InstanceUsage:" row. AWS repeats most
+	// rows with usage type "UnusedBox:" at the same rate but without the
+	// unbundledLicensing flag, so selection prefers the InstanceUsage row.
+	InstanceUsage bool
+}
+
+// RDSLicenseFee is the per-vCPU-hour license charge AWS bills separately on
+// an unbundled SQL Server class, from the AmazonRDSOCPULicenseFees offer.
+type RDSLicenseFee struct {
+	// SQLServerPerVCPUHour is the SQL Server license rate; 0 for bring your
+	// own media and Developer editions, which pay only the Windows fee.
+	SQLServerPerVCPUHour float64
+	// WindowsPerVCPUHour is the Windows license rate. In RDSInstanceRate it
+	// already includes the row's Windows license multiplier.
+	WindowsPerVCPUHour float64
+}
+
+// RDSInstanceQuery selects an RDS instance variant. Empty Edition or
+// LicenseModel fields match any variant, and the default rank decides.
+type RDSInstanceQuery struct {
+	// InstanceType is the RDS class, for example "db.m5.large".
+	InstanceType string
+	// Engine is the Price List databaseEngine, for example "SQL Server".
+	Engine string
+	// Edition is the Price List databaseEdition to require, or "".
+	Edition string
+	// LicenseModel is the Price List licenseModel to require, or "".
+	LicenseModel string
+}
+
+// RDSInstanceRate is the price of the RDS instance variant a query selected.
+type RDSInstanceRate struct {
+	// HourlyRate is the instance rate from the selected row.
+	HourlyRate float64
+	// VCPU is the selected row's vCPU count, 0 when unknown.
+	VCPU int
+	// Edition is the selected row's databaseEdition.
+	Edition string
+	// LicenseModel is the selected row's licenseModel.
+	LicenseModel string
+	// Unbundled is true when the selected row bills the license separately.
+	Unbundled bool
+	// BYOLHourly is the rate of the most preferred bring-your-own-license row
+	// with the selected row's edition, 0 when there is none. The difference
+	// from a License included HourlyRate is the license share.
+	BYOLHourly float64
+	// AlternativeModels is the number of distinct license models sold for the
+	// class, engine, and selected edition. Above 1, a query without a
+	// LicenseModel chose one of several models by the default preference.
+	AlternativeModels int
+	// LicenseHourly is the separately billed license charge per hour for an
+	// unbundled row: VCPU x (SQL Server + Windows x multiplier). It is 0 for
+	// a bundled row, whose HourlyRate already includes the license.
+	LicenseHourly float64
+	// LicenseFee is the per-vCPU-hour rate behind LicenseHourly.
+	LicenseFee RDSLicenseFee
+	// LicenseMissing is true for an unbundled row whose license charge could
+	// not be resolved (no rate for its operation, or no vCPU count).
+	LicenseMissing bool
 }
 
 // ExtendedSupportYear is an AWS extended support pricing year bucket.

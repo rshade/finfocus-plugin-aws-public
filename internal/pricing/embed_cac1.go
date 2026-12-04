@@ -42,3 +42,6 @@ var rawECSJSON []byte
 
 //go:embed data/efs_ca-central-1.json
 var rawEFSJSON []byte
+
+//go:embed data/rdslicense_ca-central-1.json
+var rawRDSLicenseJSON []byte

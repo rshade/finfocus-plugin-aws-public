@@ -23,35 +23,37 @@ import (
 type mockPricingClient struct {
 	region                string
 	currency              string
-	ec2Prices             map[string]float64 // key: "instanceType/os/tenancy"
-	ebsPrices             map[string]float64 // key: "volumeType"
-	s3Prices              map[string]float64 // key: "storageClass"
-	rdsInstancePrices     map[string]float64 // key: "instanceType/engine"
-	rdsStoragePrices      map[string]float64 // key: "volumeType"
-	lambdaPrices          map[string]float64 // key: "request" or "gb-second"
-	dynamoDBPrices        map[string]float64 // key: "on-demand-read", "on-demand-write", "provisioned-rcu", "provisioned-wcu", "storage"
-	eksStandardPrice      float64            // EKS cluster standard support hourly rate
-	eksExtendedPrice      float64            // EKS cluster extended support hourly rate
-	albHourlyPrice        float64            // ALB fixed hourly rate
-	albLCUPrice           float64            // ALB cost per LCU-hour
-	nlbHourlyPrice        float64            // NLB fixed hourly rate
-	nlbNLCUPrice          float64            // NLB cost per NLCU-hour
-	natgwHourlyPrice      float64            // NAT Gateway hourly rate
-	eipInUsePrice         float64            // public IPv4 in-use hourly rate
-	eipIdlePrice          float64            // public IPv4 idle hourly rate
-	natgwDataPrice        float64            // NAT Gateway data processing rate
-	efsPrices             *pricing.EFSPrice  // EFS rates; nil means EFS pricing is unavailable
-	cwLogsIngestionTiers  []pricing.TierRate // CloudWatch logs ingestion tiers
-	cwLogsStorageRate     float64            // CloudWatch logs storage rate per GB-month
-	cwMetricsTiers        []pricing.TierRate // CloudWatch custom metrics tiers
-	elasticachePrices     map[string]float64 // key: "nodeType:engine" (e.g., "cache.m5.large:Redis")
-	rdsInstanceVCPUs      map[string]int     // key: "instanceType/engine"
-	rdsExtendedRates      map[string]float64 // key: "engine/majorVersion/year" (e.g., "PostgreSQL/11/1-2")
-	cacheExtendedRates    map[string]float64 // key: "nodeType:engine:year" (e.g., "cache.r6g.large:Redis:3")
+	ec2Prices             map[string]float64                      // key: "instanceType/os/tenancy"
+	ebsPrices             map[string]float64                      // key: "volumeType"
+	s3Prices              map[string]float64                      // key: "storageClass"
+	rdsInstancePrices     map[string]float64                      // key: "instanceType/engine"
+	rdsStoragePrices      map[string]float64                      // key: "volumeType"
+	lambdaPrices          map[string]float64                      // key: "request" or "gb-second"
+	dynamoDBPrices        map[string]float64                      // key: "on-demand-read", "on-demand-write", "provisioned-rcu", "provisioned-wcu", "storage"
+	eksStandardPrice      float64                                 // EKS cluster standard support hourly rate
+	eksExtendedPrice      float64                                 // EKS cluster extended support hourly rate
+	albHourlyPrice        float64                                 // ALB fixed hourly rate
+	albLCUPrice           float64                                 // ALB cost per LCU-hour
+	nlbHourlyPrice        float64                                 // NLB fixed hourly rate
+	nlbNLCUPrice          float64                                 // NLB cost per NLCU-hour
+	natgwHourlyPrice      float64                                 // NAT Gateway hourly rate
+	eipInUsePrice         float64                                 // public IPv4 in-use hourly rate
+	eipIdlePrice          float64                                 // public IPv4 idle hourly rate
+	natgwDataPrice        float64                                 // NAT Gateway data processing rate
+	efsPrices             *pricing.EFSPrice                       // EFS rates; nil means EFS pricing is unavailable
+	cwLogsIngestionTiers  []pricing.TierRate                      // CloudWatch logs ingestion tiers
+	cwLogsStorageRate     float64                                 // CloudWatch logs storage rate per GB-month
+	cwMetricsTiers        []pricing.TierRate                      // CloudWatch custom metrics tiers
+	elasticachePrices     map[string]float64                      // key: "nodeType:engine" (e.g., "cache.m5.large:Redis")
+	rdsInstanceVCPUs      map[string]int                          // key: "instanceType/engine"
+	rdsVariants           map[string][]pricing.RDSInstanceVariant // key: "instanceType/engine"; selected like the real client
+	rdsLicenseFees        map[string]pricing.RDSLicenseFee        // key: operation; applied to unbundled rdsVariants
+	rdsExtendedRates      map[string]float64                      // key: "engine/majorVersion/year" (e.g., "PostgreSQL/11/1-2")
+	cacheExtendedRates    map[string]float64                      // key: "nodeType:engine:year" (e.g., "cache.r6g.large:Redis:3")
 	ec2OnDemandCalled     int
 	ebsPriceCalled        int
 	s3PriceCalled         int
-	rdsOnDemandCalled     int
+	rdsInstanceCalled     int
 	rdsStoragePriceCalled int
 	eksPriceCalled        int
 	lambdaRequestCalled   int
@@ -160,11 +162,24 @@ func (m *mockPricingClient) S3PricePerGBMonth(storageClass string) (float64, boo
 	return price, found
 }
 
-func (m *mockPricingClient) RDSOnDemandPricePerHour(instanceType, engine string) (float64, bool) {
-	m.rdsOnDemandCalled++
-	key := instanceType + "/" + engine
+// RDSInstancePrice selects from rdsVariants with the real selection rules
+// when the key has variants. Otherwise it falls back to the single rate in
+// rdsInstancePrices (and rdsInstanceVCPUs), ignoring edition and license
+// filters, so tests that need only one rate per class stay short.
+func (m *mockPricingClient) RDSInstancePrice(q pricing.RDSInstanceQuery) (pricing.RDSInstanceRate, bool) {
+	m.rdsInstanceCalled++
+	key := q.InstanceType + "/" + q.Engine
+	if variants, ok := m.rdsVariants[key]; ok {
+		return pricing.SelectRDSInstanceRate(variants, q, m.rdsLicenseFees)
+	}
+	// Legacy entries carry no license model, so a query that filters by one
+	// finds nothing, as it does for MySQL and PostgreSQL rows in the Price
+	// List. Tests that need a license model use rdsVariants.
 	price, found := m.rdsInstancePrices[key]
-	return price, found
+	if !found || q.LicenseModel != "" {
+		return pricing.RDSInstanceRate{}, false
+	}
+	return pricing.RDSInstanceRate{HourlyRate: price, VCPU: m.rdsInstanceVCPUs[key]}, true
 }
 
 func (m *mockPricingClient) RDSStoragePricePerGBMonth(volumeType string) (float64, bool) {
@@ -267,11 +282,6 @@ func (m *mockPricingClient) CloudWatchMetricsTiers() ([]pricing.TierRate, bool) 
 		return result, true
 	}
 	return nil, false
-}
-
-func (m *mockPricingClient) RDSInstanceVCPU(instanceType, engine string) (int, bool) {
-	n, ok := m.rdsInstanceVCPUs[instanceType+"/"+engine]
-	return n, ok && n > 0
 }
 
 // RDSExtendedSupportRate matches the version by dotted prefix, longest first,

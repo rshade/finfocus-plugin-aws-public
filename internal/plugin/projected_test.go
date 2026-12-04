@@ -1196,8 +1196,8 @@ func TestGetProjectedCost_RDS_MySQL(t *testing.T) {
 	}
 
 	// Verify pricing client was called
-	if mock.rdsOnDemandCalled != 1 {
-		t.Errorf("RDSOnDemandPricePerHour called %d times, want 1", mock.rdsOnDemandCalled)
+	if mock.rdsInstanceCalled != 1 {
+		t.Errorf("RDSInstancePrice called %d times, want 1", mock.rdsInstanceCalled)
 	}
 }
 
