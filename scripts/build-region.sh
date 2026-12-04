@@ -5,9 +5,8 @@
 # This script:
 # 1. Generates pricing data for the specified region only
 # 2. Builds 6 binaries (3 OS × 2 arch) using goreleaser
-# 3. Cleans up Go build cache to free disk space
 #
-# Designed to be run sequentially for each region to minimize disk usage.
+# CI runs it once per region, each region in its own job (.github/workflows/test.yml).
 
 set -euo pipefail
 
@@ -112,9 +111,6 @@ EOF
 
 goreleaser build --config .goreleaser.region.yaml --clean $SNAPSHOT_FLAG
 
-# Step 4: Clean up to free disk space for next region
-echo "Cleaning up build cache..."
 rm -f .goreleaser.region.yaml
-go clean -cache
 
 echo "=== Completed: $REGION ==="
