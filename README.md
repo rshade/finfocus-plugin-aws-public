@@ -921,6 +921,11 @@ To add support for a new AWS region:
        tag: region_euw3 # Build tag
    ```
 
+   Add the same mapping to `scripts/region-tag.sh`
+   (`eu-west-3) echo "euw3" ;;`). Until it is there, `make build-region`
+   and `make build-all-regions` stop with `Unknown region` instead of
+   building the region.
+
 2. **Generate configs**: Run the generation scripts
 
    ```bash
