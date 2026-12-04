@@ -36,6 +36,9 @@ var serviceAliases = map[string][]aliasPair{
 		{from: "storageType", to: "storage_type"},
 		{from: "allocatedStorage", to: "storage_size"},
 		{from: "multiAz", to: "multi_az"},
+		{from: "supportType", to: aliasSupportType},
+		{from: "extendedSupportYear", to: tagExtendedSupportYear},
+		{from: "engineVersion", to: tagEngineVersion},
 	},
 	serviceDynamoDB: {
 		{from: "readCapacity", to: "read_capacity_units"},

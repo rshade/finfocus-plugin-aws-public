@@ -218,6 +218,8 @@ type rdsEngine struct {
 	// priceList is the Price List databaseEngine name used as the index key,
 	// for example "PostgreSQL".
 	priceList string
+	// input is the lowercased engine input, empty when none was sent.
+	input string
 	// defaulted is true when the input was absent or not recognized, so MySQL
 	// is priced instead.
 	defaulted bool
@@ -229,9 +231,15 @@ type rdsEngine struct {
 func resolveRDSEngine(tags map[string]string) rdsEngine {
 	input := strings.ToLower(tags["engine"])
 	if name, ok := engineNormalization[input]; ok {
-		return rdsEngine{priceList: name}
+		return rdsEngine{priceList: name, input: input}
 	}
-	return rdsEngine{priceList: awsEngineMySQL, defaulted: true}
+	return rdsEngine{priceList: awsEngineMySQL, input: input, defaulted: true}
+}
+
+// unsupported reports whether an engine was sent that the plugin does not
+// price, as opposed to no engine at all.
+func (e rdsEngine) unsupported() bool {
+	return e.defaulted && e.input != ""
 }
 
 // validRDSStorageTypes contains the supported RDS storage volume types.
@@ -1201,6 +1209,12 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	normalizedEngine := engine.priceList
 	engineDefaulted := engine.defaulted
 
+	support, err := parseExtendedSupportRequest(tags)
+	if err != nil {
+		return nil, p.newErrorWithID(traceID, codes.InvalidArgument, err.Error(),
+			pbc.ErrorCode_ERROR_CODE_INVALID_RESOURCE)
+	}
+
 	storageType := strings.ToLower(firstTag(tags, rdsTagStorageType, rdsTagStorageTypeLegacy))
 	storageDefaulted := false
 	if !validRDSStorageTypes[storageType] {
@@ -1258,6 +1272,19 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	storageCostPerMonth := storageRate * float64(storageSizeGB)
 	totalCostPerMonth := instanceCostPerMonth + storageCostPerMonth
 
+	engineVersion := tags[tagEngineVersion]
+	fee := p.rdsExtendedSupportFee(support, engine, instanceType, engineVersion)
+	p.logSkippedFee(traceID, serviceRDS, normalizedEngine, engineVersion, fee)
+	var breakdown map[string]float64
+	if fee.priced() {
+		breakdown = map[string]float64{
+			breakdownCompute:         instanceCostPerMonth,
+			breakdownStorage:         storageCostPerMonth,
+			breakdownExtendedSupport: fee.monthly,
+		}
+		totalCostPerMonth += fee.monthly
+	}
+
 	// Build billing detail message
 	var billingDetail string
 	defaultNotes := []string{}
@@ -1278,6 +1305,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		billingDetail = fmt.Sprintf("RDS %s %s, 730 hrs/month + %dGB %s storage",
 			instanceType, normalizedEngine, storageSizeGB, storageType)
 	}
+	billingDetail = fee.billingDetail(billingDetail)
 
 	// Track defaults for metadata enrichment
 	var dt DefaultsTracker
@@ -1290,6 +1318,9 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	if sizeDefaulted {
 		dt.Add("storage_size", defaultRDSSizeStr, KindConfig)
 	}
+	if fee.priced() && support.yearDefaulted {
+		dt.Add(tagExtendedSupportYear, string(pricing.ExtendedSupportYears1To2), KindConfig)
+	}
 
 	resp := &pbc.GetProjectedCostResponse{
 		CostPerMonth:  totalCostPerMonth,
@@ -1297,6 +1328,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		Currency:      currencyUSD,
 		BillingDetail: billingDetail,
 		Metadata:      dt.Metadata(),
+		CostBreakdown: breakdown,
 	}
 
 	// Carbon estimation for RDS instance (compute + storage)

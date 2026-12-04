@@ -1,0 +1,151 @@
+package plugin
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/rshade/finfocus-plugin-aws-public/internal/carbon"
+	"github.com/rshade/finfocus-plugin-aws-public/internal/pricing"
+)
+
+const (
+	// supportTypeExtended is the support_type value that adds the fee.
+	supportTypeExtended = "extended"
+	// tagExtendedSupportYear selects the pricing year: "1-2" (default) or "3".
+	tagExtendedSupportYear = "extended_support_year"
+	// tagEngineVersion is the RDS engine version, matched to a major version.
+	tagEngineVersion = "engine_version"
+
+	breakdownCompute         = "compute"
+	breakdownStorage         = "storage"
+	breakdownExtendedSupport = "extended_support"
+)
+
+// extendedSupportRequest is the extended support input of one request.
+type extendedSupportRequest struct {
+	// requested is true when support_type is "extended" (any case).
+	requested bool
+	// year is the pricing year, ExtendedSupportYears1To2 when not given.
+	year pricing.ExtendedSupportYear
+	// yearDefaulted is true when extended_support_year was absent or empty.
+	yearDefaulted bool
+}
+
+// parseExtendedSupportRequest reads support_type and extended_support_year
+// from the pricing tag map. The year is read only when the fee is requested,
+// so a stray year on a standard-support resource changes nothing. An
+// unrecognized year on a requested fee is an error, never a guess.
+func parseExtendedSupportRequest(tags map[string]string) (extendedSupportRequest, error) {
+	if !strings.EqualFold(strings.TrimSpace(tags[aliasSupportType]), supportTypeExtended) {
+		return extendedSupportRequest{}, nil
+	}
+	req := extendedSupportRequest{requested: true}
+	raw := tags[tagExtendedSupportYear]
+	switch strings.TrimSpace(raw) {
+	case "":
+		req.year = pricing.ExtendedSupportYears1To2
+		req.yearDefaulted = true
+	case "1-2", "1", "2":
+		req.year = pricing.ExtendedSupportYears1To2
+	case "3":
+		req.year = pricing.ExtendedSupportYear3
+	default:
+		return extendedSupportRequest{}, fmt.Errorf(
+			"invalid %s %q: use %q or %q", tagExtendedSupportYear, raw,
+			pricing.ExtendedSupportYears1To2, pricing.ExtendedSupportYear3)
+	}
+	return req, nil
+}
+
+// extendedSupportFee is the outcome of pricing the fee for one resource.
+// The zero value means the fee was not requested.
+type extendedSupportFee struct {
+	// monthly is the fee for carbon.HoursPerMonth hours.
+	monthly float64
+	// rate is the published hourly rate per unit (vCPU or node).
+	rate float64
+	// units is the vCPU count (RDS) or node count (ElastiCache).
+	units int
+	// year is the requested pricing year.
+	year pricing.ExtendedSupportYear
+	// detail is the billing detail fragment, set only when priced.
+	detail string
+	// skipReason explains why a requested fee was not priced.
+	skipReason string
+}
+
+// priced reports whether the fee was found and added.
+func (f extendedSupportFee) priced() bool {
+	return f.detail != ""
+}
+
+// billingDetail appends the fee, or the reason it is missing, to base.
+func (f extendedSupportFee) billingDetail(base string) string {
+	switch {
+	case f.priced():
+		return base + " + " + f.detail
+	case f.skipReason != "":
+		return base + " (extended support not priced: " + f.skipReason + ")"
+	default:
+		return base
+	}
+}
+
+func skippedFee(year pricing.ExtendedSupportYear, reason string) extendedSupportFee {
+	return extendedSupportFee{year: year, skipReason: reason}
+}
+
+// rdsExtendedSupportFee prices the RDS extended support fee: the published
+// rate per vCPU-hour for the engine major version and year, times the vCPU of
+// the instance row that supplies the instance rate, times 730 hours.
+//
+// The fee needs an engine version and an engine the plugin prices. An absent
+// engine is priced as MySQL, like the instance rate; an engine that was sent
+// but is not recognized (Aurora, for example) is not priced.
+func (p *AWSPublicPlugin) rdsExtendedSupportFee(
+	req extendedSupportRequest,
+	engine rdsEngine,
+	instanceType, engineVersion string,
+) extendedSupportFee {
+	if !req.requested {
+		return extendedSupportFee{}
+	}
+	if engine.unsupported() {
+		return skippedFee(req.year, fmt.Sprintf("engine %s is not supported", engine.input))
+	}
+	version := strings.TrimSpace(engineVersion)
+	if version == "" {
+		return skippedFee(req.year, tagEngineVersion+" is required")
+	}
+	rate, found := p.pricing.RDSExtendedSupportRate(engine.priceList, version, req.year)
+	if !found {
+		return skippedFee(req.year, fmt.Sprintf("no price published for %s %s in year %s", engine.priceList, version, req.year))
+	}
+	vcpu, found := p.pricing.RDSInstanceVCPU(instanceType, engine.priceList)
+	if !found {
+		return skippedFee(req.year, "vCPU count unknown for "+instanceType)
+	}
+	return extendedSupportFee{
+		monthly: rate.PerVCPUHour * float64(vcpu) * carbon.HoursPerMonth,
+		rate:    rate.PerVCPUHour,
+		units:   vcpu,
+		year:    req.year,
+		detail: fmt.Sprintf("extended support year %s, %d vCPU x $%.4f/vCPU-hr",
+			req.year, vcpu, rate.PerVCPUHour),
+	}
+}
+
+// logSkippedFee records why a requested extended support fee was not priced.
+// Only the named inputs are logged, never the descriptor attributes.
+func (p *AWSPublicPlugin) logSkippedFee(traceID, service, engine, version string, fee extendedSupportFee) {
+	if fee.skipReason == "" {
+		return
+	}
+	p.traceLogger(traceID, "GetProjectedCost").Warn().
+		Str("service", service).
+		Str("engine", engine).
+		Str("engine_version", version).
+		Str("year", string(fee.year)).
+		Str("reason", fee.skipReason).
+		Msg("extended support requested but not priced")
+}
