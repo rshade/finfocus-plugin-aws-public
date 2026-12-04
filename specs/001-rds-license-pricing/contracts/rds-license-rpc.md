@@ -38,6 +38,13 @@ metadata:
   defaults_applied: includes license_model=license-included
 ```
 
+### Oracle Standard Two, unrecognized `licenseModel: byol`
+
+Same price and breakdown as no model. The default note is replaced:
+`(licenseModel "byol" not recognized; default license model used, storage
+type defaulted, size defaulted to 20GB)`. `defaults_applied` still records
+`license_model=license-included`, and one WARN names the field.
+
 ### Oracle Standard Two, `bring-your-own-license`
 
 `cost_per_month` 127.13, `unit_price` 0.171, no `cost_breakdown`, and
@@ -88,7 +95,7 @@ changes nothing.
 
 | Condition | Result |
 | --- | --- |
-| declared model has no variant (`oracle-ee` + `license-included`) | existing `PricingUnavailableError` path: `GetProjectedCost` returns `cost_per_month` 0 with `billing_detail` `no RDS price for db.m5.large Oracle Enterprise with license model license-included`; `GetActualCost` returns empty results |
+| declared model has no variant (`oracle-ee` + `license-included`) | existing `PricingUnavailableError` path: `GetProjectedCost` returns `cost_per_month` 0 with `billing_detail` `RDS Oracle Enterprise (license model license-included) instance type "db.m5.large" not found in pricing data`; `GetActualCost` returns empty results |
 | class not in the data | unchanged |
 
 ### Breakdown rules
@@ -120,7 +127,9 @@ including the license fee, scaled by runtime hours as today.
 ## GetRecommendations (RDS)
 
 - Lookups use the Price List engine and edition, and the declared license
-  model for both the current class and the target.
+  model for the current class. The target is queried with the edition and
+  license model of the current class's selected row, so a License included
+  class is never compared with a target sold only as BYOL.
 - Savings compare `HourlyRate + LicenseHourly` on both sides. For example,
   SQL Server Standard `db.m6i.xlarge` to `db.m7i.xlarge`: 1.224 vs 1.020 per
   hour, so 148.92 USD a month.

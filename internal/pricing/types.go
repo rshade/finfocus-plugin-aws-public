@@ -65,6 +65,14 @@ type s3Price struct {
 	Currency       string
 }
 
+// Price List licenseModel values for RDS instance rows.
+const (
+	RDSLicenseIncluded    = "License included"
+	RDSLicenseBYOL        = "Bring your own license"
+	RDSLicenseBYOM        = "Bring your own media"
+	RDSLicenseMarketplace = "Marketplace"
+)
+
 // RDSInstanceVariant is one eligible Single-AZ "Database Instance" Price List
 // row for an instance class and engine. AWS publishes several rows per class
 // and engine for Oracle, SQL Server and Db2, one per license model and
@@ -116,6 +124,14 @@ type RDSInstanceRate struct {
 	LicenseModel string
 	// Unbundled is true when the selected row bills the license separately.
 	Unbundled bool
+	// BYOLHourly is the rate of the most preferred bring-your-own-license row
+	// with the selected row's edition, 0 when there is none. The difference
+	// from a License included HourlyRate is the license share.
+	BYOLHourly float64
+	// AlternativeModels is the number of distinct license models sold for the
+	// class, engine, and selected edition. Above 1, a query without a
+	// LicenseModel chose one of several models by the default preference.
+	AlternativeModels int
 }
 
 // ExtendedSupportYear is an AWS extended support pricing year bucket.

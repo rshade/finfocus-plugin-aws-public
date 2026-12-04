@@ -133,6 +133,16 @@ func (e rdsEngine) unsupported() bool {
 	return e.defaulted && e.input != ""
 }
 
+// licensed reports whether the engine sells more than one license model
+// (Oracle, SQL Server, Db2), so billing_detail names the model used.
+func (e rdsEngine) licensed() bool {
+	switch e.priceList {
+	case awsEngineOracle, awsEngineSQLServer, awsEngineDB2:
+		return true
+	}
+	return false
+}
+
 // rdsEngineDisplayName names the priced engine and edition for billing detail,
 // for example "Oracle Standard Two" or "MySQL".
 func rdsEngineDisplayName(priceList, edition string) string {
@@ -143,12 +153,17 @@ func rdsEngineDisplayName(priceList, edition string) string {
 }
 
 // rdsPricingUnavailable is the PricingUnavailableError for an RDS class with
-// no price for the requested engine and edition. The detail names the engine
-// and edition when one was requested, so the user can see what was looked up.
-func rdsPricingUnavailable(instanceType string, engine rdsEngine) *PricingUnavailableError {
+// no price for the requested engine, edition, and license model. The detail
+// names the engine, edition, and declared model when one was requested, so the
+// user can see what was looked up.
+func rdsPricingUnavailable(instanceType string, engine rdsEngine, license rdsLicenseModel) *PricingUnavailableError {
 	subject := "RDS instance type"
-	if engine.edition != "" {
-		subject = "RDS " + rdsEngineDisplayName(engine.priceList, engine.edition) + " instance type"
+	if engine.edition != "" || license.filter != "" {
+		subject = "RDS " + rdsEngineDisplayName(engine.priceList, engine.edition)
+		if license.filter != "" {
+			subject += " (license model " + license.declared + ")"
+		}
+		subject += " instance type"
 	}
 	return &PricingUnavailableError{
 		Service:       "RDS",

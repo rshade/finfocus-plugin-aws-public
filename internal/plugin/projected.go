@@ -1186,17 +1186,21 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	// Multi-AZ affects carbon estimation only
 	multiAZ := strings.EqualFold(firstTag(tags, rdsTagMultiAZ, rdsTagMultiAZLegacy), "true")
 
+	license := p.parseRDSLicenseModelLogged(traceID, tags)
+
 	// Lookup instance hourly rate
 	rate, found := p.pricing.RDSInstancePrice(pricing.RDSInstanceQuery{
 		InstanceType: instanceType,
 		Engine:       engine.priceList,
 		Edition:      engine.edition,
-		LicenseModel: "",
+		LicenseModel: license.filter,
 	})
 	hourlyRate := rate.HourlyRate
 	if !found {
-		return nil, rdsPricingUnavailable(instanceType, engine)
+		return nil, rdsPricingUnavailable(instanceType, engine, license)
 	}
+	licenseDetail := describeRDSLicense(engine, license, rate)
+	licenseHourly, _ := rdsLicenseShare(rate)
 
 	// Lookup storage rate
 	storageRate, storageFound := p.pricing.RDSStoragePricePerGBMonth(storageType)
@@ -1230,13 +1234,9 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		pricedEngine: normalizedEngine,
 		version:      engineVersion,
 	}, fee)
-	var breakdown map[string]float64
+	breakdown := rdsCostBreakdown(instanceCostPerMonth, storageCostPerMonth,
+		licenseHourly*carbon.HoursPerMonth, fee)
 	if fee.priced() {
-		breakdown = map[string]float64{
-			breakdownCompute:         instanceCostPerMonth,
-			breakdownStorage:         storageCostPerMonth,
-			breakdownExtendedSupport: fee.monthly,
-		}
 		totalCostPerMonth += fee.monthly
 	}
 
@@ -1246,6 +1246,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	if engineDefaulted {
 		defaultNotes = append(defaultNotes, "engine defaulted to MySQL")
 	}
+	defaultNotes = append(defaultNotes, licenseDetail.notes()...)
 	if storageDefaulted {
 		defaultNotes = append(defaultNotes, "storage type defaulted")
 	}
@@ -1253,7 +1254,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		defaultNotes = append(defaultNotes, "size defaulted to 20GB")
 	}
 
-	engineName := rdsEngineDisplayName(normalizedEngine, rate.Edition)
+	engineName := rdsEngineDisplayName(normalizedEngine, rate.Edition) + licenseDetail.engineSuffix
 	if len(defaultNotes) > 0 {
 		billingDetail = fmt.Sprintf("RDS %s %s, 730 hrs/month + %dGB %s storage (%s)",
 			instanceType, engineName, storageSizeGB, storageType, strings.Join(defaultNotes, ", "))
@@ -1268,6 +1269,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	if engineDefaulted {
 		dt.Add("engine", defaultRDSEngine, KindConfig)
 	}
+	licenseDetail.recordDefault(&dt)
 	if storageDefaulted {
 		dt.Add("storage_type", defaultRDSStorage, KindConfig)
 	}

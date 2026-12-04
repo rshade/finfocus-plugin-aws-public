@@ -2,7 +2,7 @@
   "unit_price": 0.171,
   "currency": "USD",
   "cost_per_month": 127.13000000000001,
-  "billing_detail": "RDS db.m5.large Oracle Enterprise, 730 hrs/month + 20GB gp2 storage (storage type defaulted, size defaulted to 20GB)",
+  "billing_detail": "RDS db.m5.large Oracle Enterprise (Bring your own license), 730 hrs/month + 20GB gp2 storage (storage type defaulted, size defaulted to 20GB)",
   "impact_metrics": [
     {
       "kind": "METRIC_KIND_CARBON_FOOTPRINT",

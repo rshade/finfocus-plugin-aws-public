@@ -36,11 +36,36 @@ func SelectRDSInstanceRate(variants []RDSInstanceVariant, q RDSInstanceQuery) (R
 	if best == nil {
 		return RDSInstanceRate{}, false
 	}
+	byol, models := rdsEditionAlternatives(variants, best.Edition)
 	return RDSInstanceRate{
-		HourlyRate:   best.HourlyRate,
-		VCPU:         best.VCPU,
-		Edition:      best.Edition,
-		LicenseModel: best.LicenseModel,
-		Unbundled:    best.Unbundled,
+		HourlyRate:        best.HourlyRate,
+		VCPU:              best.VCPU,
+		Edition:           best.Edition,
+		LicenseModel:      best.LicenseModel,
+		Unbundled:         best.Unbundled,
+		BYOLHourly:        byol,
+		AlternativeModels: models,
 	}, true
+}
+
+// rdsEditionAlternatives returns, among the variants of one edition, the rate
+// of the most preferred bring-your-own-license row (0 when none) and the
+// number of distinct license models.
+func rdsEditionAlternatives(variants []RDSInstanceVariant, edition string) (float64, int) {
+	var byol *RDSInstanceVariant
+	models := make(map[string]struct{})
+	for i := range variants {
+		v := &variants[i]
+		if v.Edition != edition {
+			continue
+		}
+		models[v.LicenseModel] = struct{}{}
+		if v.LicenseModel == RDSLicenseBYOL && (byol == nil || compareRDSInstanceVariants(*v, *byol) < 0) {
+			byol = v
+		}
+	}
+	if byol == nil {
+		return 0, len(models)
+	}
+	return byol.HourlyRate, len(models)
 }

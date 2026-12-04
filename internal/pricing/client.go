@@ -1073,9 +1073,9 @@ func rdsInstanceVariantRank(attrs map[string]string) (int, bool) {
 
 	licenseRank := 3
 	switch attrs["licenseModel"] {
-	case "License included":
+	case RDSLicenseIncluded:
 		licenseRank = 0
-	case "Marketplace":
+	case RDSLicenseMarketplace:
 		licenseRank = 1
 	case "No license required", "":
 		licenseRank = 2

@@ -215,3 +215,51 @@ func TestSelectRDSInstanceRate_TieBreak(t *testing.T) {
 		}
 	}
 }
+
+// TestRDSInstancePrice_LicenseAlternatives verifies BYOLHourly and
+// AlternativeModels, which the plugin uses for the Oracle license share and
+// for the "license model defaulted" note (issue #511, FR-008 and FR-014).
+//
+// Both are taken within the selected row's edition: other editions sell other
+// models, and counting them would mark a single-model edition as defaulted.
+func TestRDSInstancePrice_LicenseAlternatives(t *testing.T) {
+	c := initializedParserClient()
+	assertParsedRegion(t, c.parseRDSPricing, rdsVariantFixture(t))
+
+	cases := []struct {
+		name     string
+		q        RDSInstanceQuery
+		wantBYOL float64
+		wantAlts int
+	}{
+		{"oracle SE2 LI has a BYOL twin", RDSInstanceQuery{Engine: "Oracle"}, 0.171, 2},
+		{"oracle EE sells BYOL only", RDSInstanceQuery{Engine: "Oracle", Edition: "Enterprise"}, 0.171, 1},
+		{"sql server standard LI and BYOM", RDSInstanceQuery{Engine: "SQL Server"}, 0, 2},
+		{"sql server web LI only", RDSInstanceQuery{Engine: "SQL Server", Edition: "Web"}, 0, 1},
+		{"db2 BYOL and marketplace", RDSInstanceQuery{Engine: "Db2"}, 0.178, 2},
+		{"mysql", RDSInstanceQuery{Engine: "MySQL"}, 0, 1},
+	}
+	for _, tc := range cases {
+		tc.q.InstanceType = "db.m5.large"
+		got, found := c.RDSInstancePrice(tc.q)
+		if !found || got.BYOLHourly != tc.wantBYOL || got.AlternativeModels != tc.wantAlts {
+			t.Errorf("%s: got BYOLHourly %v, AlternativeModels %d (found %v), want %v, %d",
+				tc.name, got.BYOLHourly, got.AlternativeModels, found, tc.wantBYOL, tc.wantAlts)
+		}
+	}
+}
+
+// TestSelectRDSInstanceRate_AlternativesWithinEdition verifies that a model
+// sold only for another edition does not count: SQL Server Standard sells
+// License included only, even though Enterprise Developer sells BYOM.
+func TestSelectRDSInstanceRate_AlternativesWithinEdition(t *testing.T) {
+	variants := []RDSInstanceVariant{
+		{LicenseModel: "License included", Edition: "Standard", Rank: 0, HourlyRate: 1.224, SKU: "SE"},
+		{LicenseModel: "License included", Edition: "Enterprise", Rank: 1, HourlyRate: 2.336, SKU: "EE"},
+		{LicenseModel: "Bring your own media", Edition: "Enterprise Developer", Rank: 7, HourlyRate: 0.6, SKU: "DEV"},
+	}
+	got, found := SelectRDSInstanceRate(variants, RDSInstanceQuery{})
+	if !found || got.Edition != "Standard" || got.AlternativeModels != 1 {
+		t.Errorf("SelectRDSInstanceRate = %+v (found %v), want Standard with 1 model", got, found)
+	}
+}

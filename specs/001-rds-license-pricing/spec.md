@@ -327,7 +327,9 @@ Stories 1 to 3 and compare.
   - Any other value MUST keep the default model, MUST add the
     `billing_detail` note `licenseModel "<value>" not recognized; default
     license model used`, and MUST log a warning that names the field. The
-    descriptor's attributes MUST NOT be logged.
+    descriptor's attributes MUST NOT be logged. This note replaces the
+    FR-008 "defaulted" note, and FR-008's `defaults_applied` entry is still
+    recorded.
 - **FR-007**: A declared model with no matching variant MUST take the
   existing pricing-unavailable path (`PricingUnavailableError`):
   `GetProjectedCost` returns $0 with a `billing_detail` naming the model,
@@ -336,8 +338,10 @@ Stories 1 to 3 and compare.
   assumption that names the model. No path falls back to another model.
 - **FR-008**: For Oracle, SQL Server, and Db2, `billing_detail` MUST name
   the engine edition and the license model used. It MUST mark the model as
-  defaulted only when no model was declared and the class, engine, and
-  edition have more than one model in the data (`oracle-ee` has only BYOL,
+  defaulted only when the lookup applied no license model filter (none
+  declared, the placeholder, an unrecognized value, or a value that filters
+  nothing such as `general-public-license`) and the class, engine, and
+  selected edition have more than one model in the data (`oracle-ee` has only BYOL,
   so nothing is defaulted). A defaulted model MUST also be recorded in
   `defaults_applied` as `license_model`. MySQL, PostgreSQL, and MariaDB
   detail strings and metadata MUST NOT change.
@@ -373,8 +377,9 @@ Stories 1 to 3 and compare.
   sum to `cost_per_month`, and pass
   `pluginsdk.ValidateGetProjectedCostResponse`.
 - **FR-016**: RDS recommendations MUST compare full hourly rates (license
-  included) on both sides and MUST use the declared license model for the
-  target.
+  included) on both sides. The current class MUST use the declared license
+  model, and the target MUST use the edition and license model of the
+  current class's selected row.
   - Lookups use the Price List engine and edition from FR-001.
   - The `engine` value in `current_config`, `recommended_config`, the
     description, and the reasoning MUST stay the lower-case engine family

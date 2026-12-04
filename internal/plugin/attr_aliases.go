@@ -41,6 +41,7 @@ var serviceAliases = map[string][]aliasPair{
 		{from: keySupportTypeCamel, to: aliasSupportType},
 		{from: "extendedSupportYear", to: tagExtendedSupportYear},
 		{from: "engineVersion", to: tagEngineVersion},
+		{from: rdsTagLicenseModel, to: rdsTagLicenseModelLegacy},
 	},
 	serviceDynamoDB: {
 		{from: "readCapacity", to: "read_capacity_units"},

@@ -333,14 +333,19 @@ func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.
 	instanceType := resource.GetSku()
 	tags := pricingTags(resource)
 	engine := resolveRDSEngine(tags)
+	license := parseRDSLicenseModel(tags)
 
 	rate, found := p.pricing.RDSInstancePrice(pricing.RDSInstanceQuery{
 		InstanceType: instanceType,
 		Engine:       engine.priceList,
 		Edition:      engine.edition,
-		LicenseModel: "",
+		LicenseModel: license.filter,
 	})
 	if !found {
+		lookup := rdsEngineDisplayName(engine.priceList, engine.edition)
+		if license.filter != "" {
+			lookup += " and license model " + license.declared
+		}
 		return &pbc.PricingSpec{
 			Provider:     resource.GetProvider(),
 			ResourceType: resource.GetResourceType(),
@@ -352,12 +357,12 @@ func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.
 			Unit:         unitHour,
 			Description:  fmt.Sprintf(PricingNotFoundTemplate, "RDS instance", instanceType),
 			Source:       sourceAWSPublic,
-			Assumptions: []string{fmt.Sprintf("Instance type %s with engine %s not found",
-				instanceType, rdsEngineDisplayName(engine.priceList, engine.edition))},
+			Assumptions:  []string{fmt.Sprintf("Instance type %s with engine %s not found", instanceType, lookup)},
 		}
 	}
 
-	engineName := rdsEngineDisplayName(engine.priceList, rate.Edition)
+	licenseDetail := describeRDSLicense(engine, license, rate)
+	engineName := rdsEngineDisplayName(engine.priceList, rate.Edition) + licenseDetail.engineSuffix
 	assumptions := []string{
 		fmt.Sprintf("Database engine: %s", engineName),
 		"Single-AZ deployment",
@@ -365,6 +370,7 @@ func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.
 		"Backup storage not included",
 		"Read replicas billed separately",
 	}
+	assumptions = append(assumptions, licenseDetail.notes()...)
 	if line := p.rdsExtendedSupportAssumption(instanceType, rate.VCPU, tags); line != "" {
 		assumptions = append(assumptions, line)
 	}

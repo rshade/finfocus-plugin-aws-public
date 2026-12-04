@@ -625,8 +625,29 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
   edition and license model and picks the most preferred match: rank
   (`rdsInstanceVariantRank`), then rate, then SKU. Mocks use
   `pricing.SelectRDSInstanceRate`, so selection matches the real client
-- A class not sold for the engine and edition is a `PricingUnavailableError`
-  ($0 with the engine and edition named in `billing_detail`)
+- License model: `licenseModel`, then `license_model`
+  (`internal/plugin/rds_license.go`). The allow-list maps
+  `license-included`, `bring-your-own-license`, `bring-your-own-media`, and
+  `marketplace-license` to a Price List filter; `general-public-license` and
+  `postgresql-license` filter nothing. Empty and the Pulumi unknown
+  placeholder (`pulumiUnknownValue`) are silently undeclared. Any other value
+  keeps the default, adds `licenseModel "<v>" not recognized; default
+  license model used` to `billing_detail` (instead of the defaulted note),
+  and logs a WARN with only the field name
+- For Oracle, SQL Server, and Db2 (`rdsEngine.licensed`), `billing_detail`
+  names the model: `RDS <class> <engine> <edition> (<model>)`. The model is
+  defaulted when no filter applied and `RDSInstanceRate.AlternativeModels`
+  (distinct models within the selected edition) is above 1: the note
+  `license model defaulted to <model>` and `license_model=<value>` in
+  `defaults_applied`. Oracle Enterprise sells BYOL only, so it is never
+  defaulted
+- `cost_breakdown.license` is `(HourlyRate - BYOLHourly) × 730` for a
+  License included row with a cheaper same-edition BYOL row (Oracle
+  Standard Two); `compute` is the rest of the instance cost
+- A class not sold for the engine, edition, and declared model is a
+  `PricingUnavailableError` ($0, `RDS <engine> <edition> (license model
+  <value>) instance type "<class>" not found in pricing data`); no other
+  model is ever substituted
 - Storage tags: the Pulumi input name is checked first and the legacy
   snake_case tag second. An empty value counts as absent
   - Storage type: `storageType`, then `storage_type`. Defaults to gp2.
@@ -652,7 +673,7 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
   separately (`Unbundled`) and the other does not
 - `cost_per_month`: (hourly_rate × 730) + (storage_rate × size_GB), plus the
   extended support fee when priced (see below)
-- `billing_detail`: `RDS <class> <engine> [<edition>], 730 hrs/month + <size>GB <type> storage`,
+- `billing_detail`: `RDS <class> <engine> [<edition>] [(<model>)], 730 hrs/month + <size>GB <type> storage`,
   plus a `(... defaulted ...)` note for each defaulted value
 
 ### Extended support (RDS, ElastiCache)
@@ -930,7 +951,7 @@ and excluded helps users accurately estimate total infrastructure costs.
 | ELB (ALB/NLB) | Fixed hourly + capacity unit charges | Data transfer, SSL/TLS termination, Gateway Load Balancer | N/A |
 | NAT Gateway | Hourly rate + data processing (per GB) | Data transfer OUT to internet, VPC peering transfer | N/A |
 | CloudWatch | Logs ingestion (tiered), storage, custom metrics (tiered) | Dashboards, alarms, contributor insights, cross-account | N/A |
-| RDS | Instance hours + storage (gp2/gp3/io1), Multi-engine, extended support fee when `support_type=extended` | Multi-AZ, read replicas, backups, IOPS, Aurora extended support | ✅ gCO2e |
+| RDS | Instance hours by engine, edition, and declared license model + storage (gp2/gp3/io1), extended support fee when `support_type=extended` | Multi-AZ, read replicas, backups, IOPS, Aurora extended support | ✅ gCO2e |
 | S3 | Storage per GB-month by storage class | Requests, data transfer, lifecycle | ✅ gCO2e |
 | Lambda | Requests + compute (GB-seconds), x86_64/arm64 | Provisioned concurrency, Lambda@Edge | ✅ gCO2e |
 | DynamoDB | On-Demand/Provisioned throughput, storage | Global tables, streams, DAX, backups | ✅ gCO2e |

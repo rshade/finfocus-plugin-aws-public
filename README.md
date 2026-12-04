@@ -176,12 +176,39 @@ Each region has its own binary to minimize size and ensure accurate pricing:
 
 - With no engine, or an engine the plugin does not price (Aurora, RDS
   Custom), the estimate uses MySQL and says the engine was defaulted.
-- When AWS sells several license models for a class and edition, the
-  default is License included, then Marketplace, then bring-your-own; with
-  no edition named, Standard editions come first.
-- A class not sold for the engine and edition returns $0 with
-  `billing_detail` naming them, for example
-  `RDS SQL Server Express instance type "db.m5.large" not found in pricing data`.
+- `licenseModel` (alias `license_model`) selects the license model:
+
+  | `licenseModel` | Priced as |
+  | --- | --- |
+  | `license-included` | License included |
+  | `bring-your-own-license` | Bring your own license |
+  | `bring-your-own-media` | Bring your own media (SQL Server) |
+  | `marketplace-license` | Marketplace (Db2) |
+  | `general-public-license`, `postgresql-license` | the engine's only model |
+
+  Values are case-insensitive. In practice the choice changes Oracle
+  Standard Two prices: License included and bring-your-own-license are both
+  sold, and the license is about half the License included rate.
+- With no `licenseModel`, or the Pulumi placeholder for a value not yet
+  known, the default is License included, then Marketplace, then
+  bring-your-own; with no edition named, Standard editions come first. When
+  the class and edition sell more than one model, `billing_detail` says
+  `license model defaulted to <model>` and `defaults_applied` records
+  `license_model=<value>`.
+- Any other `licenseModel` value keeps the default model, adds
+  `licenseModel "<value>" not recognized; default license model used` to
+  `billing_detail`, and logs a warning.
+- For Oracle, SQL Server, and Db2, `billing_detail` names the edition and
+  model, for example `RDS db.m5.large Oracle Standard Two (License included)`.
+- When the License included rate has a cheaper bring-your-own-license twin
+  for the same class and edition, `cost_breakdown` splits the instance cost
+  into `compute` and `license` (the rate difference × 730), next to
+  `storage`.
+- A class not sold for the engine, edition, and declared model returns $0
+  with `billing_detail` naming them, for example
+  `RDS Oracle Enterprise (license model license-included) instance type "db.m5.large" not found in pricing data`.
+  `GetActualCost` returns no results for it. No other model is used
+  instead.
 - Recommendations compare classes of the same engine, edition, and license
   model. They skip Aurora, and skip a SQL Server move between a class that
   includes the license and one that bills it separately.
@@ -492,7 +519,7 @@ message ResourceDescriptor {
 
 Accepted names, by service:
 
-- RDS: `storageType`, `allocatedStorage`, `multiAz`, `engineVersion`, `supportType`, `extendedSupportYear`
+- RDS: `storageType`, `allocatedStorage`, `multiAz`, `engineVersion`, `supportType`, `extendedSupportYear`, `licenseModel`
 - DynamoDB: `billingMode`, `readCapacity`, `writeCapacity`
 - ElastiCache: `nodeType`, `numCacheNodes`, `supportType`, `extendedSupportYear`
 - Lambda: `memorySize`, `architectures`

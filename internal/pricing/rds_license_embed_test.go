@@ -28,6 +28,12 @@ func TestEmbeddedData_RDSEditionRates(t *testing.T) {
 	}{
 		{RDSInstanceQuery{InstanceType: "db.m5.large", Engine: "Oracle", Edition: "Enterprise"}, 0.171},
 		{RDSInstanceQuery{InstanceType: "db.m5.large", Engine: "Oracle", Edition: "Standard Two"}, 0.438},
+		{RDSInstanceQuery{
+			InstanceType: "db.m5.large", Engine: "Oracle", Edition: "Standard Two", LicenseModel: RDSLicenseIncluded,
+		}, 0.438},
+		{RDSInstanceQuery{
+			InstanceType: "db.m5.large", Engine: "Oracle", Edition: "Standard Two", LicenseModel: RDSLicenseBYOL,
+		}, 0.171},
 		{RDSInstanceQuery{InstanceType: "db.m6i.xlarge", Engine: "SQL Server", Edition: "Standard"}, 1.224},
 		{RDSInstanceQuery{InstanceType: "db.m5.large", Engine: "SQL Server", Edition: "Web"}, 0.311},
 		{RDSInstanceQuery{InstanceType: "db.t3.xlarge", Engine: "SQL Server", Edition: "Express"}, 0.35},
@@ -38,5 +44,24 @@ func TestEmbeddedData_RDSEditionRates(t *testing.T) {
 		if !found || math.Abs(got.HourlyRate-tc.want) > 1e-9 {
 			t.Errorf("RDSInstancePrice(%+v) = %v (found %v), want %v", tc.q, got.HourlyRate, found, tc.want)
 		}
+	}
+
+	// The Oracle Standard Two license share comes from the BYOL twin, and
+	// Oracle Enterprise is sold only as BYOL, so it is never "defaulted".
+	se2, _ := c.RDSInstancePrice(
+		RDSInstanceQuery{InstanceType: "db.m5.large", Engine: "Oracle", Edition: "Standard Two"},
+	)
+	if math.Abs(se2.BYOLHourly-0.171) > 1e-9 || se2.AlternativeModels != 2 {
+		t.Errorf("Oracle Standard Two: BYOLHourly %v, AlternativeModels %d, want 0.171, 2",
+			se2.BYOLHourly, se2.AlternativeModels)
+	}
+	ee, _ := c.RDSInstancePrice(RDSInstanceQuery{InstanceType: "db.m5.large", Engine: "Oracle", Edition: "Enterprise"})
+	if ee.AlternativeModels != 1 {
+		t.Errorf("Oracle Enterprise: AlternativeModels %d, want 1", ee.AlternativeModels)
+	}
+	if _, found := c.RDSInstancePrice(RDSInstanceQuery{
+		InstanceType: "db.m5.large", Engine: "Oracle", Edition: "Enterprise", LicenseModel: RDSLicenseIncluded,
+	}); found {
+		t.Error("Oracle Enterprise License included found, want not sold")
 	}
 }

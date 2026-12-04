@@ -19,6 +19,7 @@ const (
 	breakdownCompute         = "compute"
 	breakdownStorage         = "storage"
 	breakdownExtendedSupport = "extended_support"
+	breakdownLicense         = "license"
 )
 
 // extendedSupportRequest is the extended support input of one request.
