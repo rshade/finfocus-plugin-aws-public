@@ -1,0 +1,17 @@
+{
+  "unit_price": 0.178,
+  "currency": "USD",
+  "cost_per_month": 132.24,
+  "billing_detail": "RDS db.m5.large PostgreSQL, 730 hrs/month + 20GB gp2 storage (storage type defaulted, size defaulted to 20GB)",
+  "impact_metrics": [
+    {
+      "kind": "METRIC_KIND_CARBON_FOOTPRINT",
+      "unit": "gCO2e"
+    }
+  ],
+  "growth_type": "GROWTH_TYPE_NONE",
+  "metadata": {
+    "defaults_applied": "storage_type=gp2,storage_size=20",
+    "estimate_quality": "medium"
+  }
+}

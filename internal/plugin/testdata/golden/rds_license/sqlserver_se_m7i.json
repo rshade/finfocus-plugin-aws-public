@@ -1,0 +1,11 @@
+{
+  "unit_price": 0.356,
+  "currency": "USD",
+  "cost_per_month": 262.18,
+  "billing_detail": "RDS db.m7i.xlarge MySQL, 730 hrs/month + 20GB gp2 storage (engine defaulted to MySQL, storage type defaulted, size defaulted to 20GB)",
+  "growth_type": "GROWTH_TYPE_NONE",
+  "metadata": {
+    "defaults_applied": "engine=mysql,storage_type=gp2,storage_size=20",
+    "estimate_quality": "medium"
+  }
+}
