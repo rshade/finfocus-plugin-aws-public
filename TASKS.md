@@ -49,6 +49,12 @@ Snapshot: 2026-10-04, `main` at finfocus-spec v0.7.3.
 | 28 | #182 | CI memory profiling for parsing | M | - | TODO | |
 | 29 | #174 | `grpcurl` integration tests for pricing | M | - | TODO | |
 | 30 | #216 | E2E integration tests with Pulumi YAML fixtures | L | - | TODO | |
+| 31 | #515 | `make build-region` silently builds fallback pricing | S | - | TODO | Set the executable bit with `git update-index --chmod=+x`; reproduce in a fresh clone, because a checkout with `core.fileMode=false` hides the bug |
+| 32 | #514 | io2 EBS volumes are never priced (`GB-month` unit) | S | - | TODO | Keep the #508 Single-AZ, non-tier rules |
+| 33 | #510 | Price RDS and ElastiCache extended support from `support_type` | M | - | TODO | Epic rshade/finfocus#2384. Never infer the support phase from the price list |
+| 34 | #511 | Price RDS and EC2 by the declared license model | M | #510 | TODO | First test that core sends `licenseModel`; if it does not, this is a core issue. Extend `rdsInstanceVariantRank` |
+| 35 | #512 | Support lifecycle from the resource's version | M | finfocus-spec#691, #510 | TODO | Gated: the spec spike decides where support dates live, and `CONTEXT.md` must list the date source |
+| 36 | #513 | Recommend version upgrades before extended-support fees | M | #512 | TODO | Reuse the generation-upgrade recommendation builder |
 
 ## Needs an Owner Decision
 
