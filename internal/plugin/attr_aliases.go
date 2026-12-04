@@ -54,6 +54,8 @@ var serviceAliases = map[string][]aliasPair{
 		{from: "numCacheNodes", to: "num_nodes"},
 		{from: "num_cache_nodes", to: "num_nodes"},
 		{from: "nodeType", to: "node_type"},
+		{from: "supportType", to: aliasSupportType},
+		{from: "extendedSupportYear", to: tagExtendedSupportYear},
 	},
 	serviceLambda: {
 		{from: "architectures", to: aliasArch},

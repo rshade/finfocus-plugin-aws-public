@@ -273,3 +273,125 @@ func TestRDSExtendedSupport_InvalidYear(t *testing.T) {
 		assert.Contains(t, resp.GetMetadata()[metadataKeyDefaultsApplied], "extended_support_year=1-2")
 	})
 }
+
+// goldenElastiCacheAttrs builds an ElastiCache descriptor with attributes.
+func goldenElastiCacheAttrs(attrs map[string]any) *pbc.ResourceDescriptor {
+	r := goldenElastiCache(nil)
+	r.Attributes = goldenRDS(nil, attrs).GetAttributes()
+	return r
+}
+
+// TestElastiCacheExtendedSupport_Priced verifies the ElastiCache extended
+// support fee is priced per node-hour for a Redis cluster.
+//
+// 2 x cache.r6g.large Redis costs 300.76 for the nodes; the fee adds
+// 2 x $0.165 x 730 = 240.90 in years 1-2 and 2 x $0.33 x 730 = 481.80 in
+// year 3. unit_price stays the node hourly rate.
+func TestElastiCacheExtendedSupport_Priced(t *testing.T) {
+	plugin := newExtendedSupportPlugin()
+
+	tests := []struct {
+		name         string
+		resource     *pbc.ResourceDescriptor
+		wantCompute  float64
+		wantFee      float64
+		wantDetail   string
+		wantDefaults string
+	}{
+		{
+			name: "two nodes default year",
+			resource: goldenElastiCache(map[string]string{
+				"engine": "redis", "num_nodes": "2", "support_type": "extended",
+			}),
+			wantCompute:  300.76,
+			wantFee:      240.9,
+			wantDetail:   "ElastiCache cache.r6g.large (redis), 2 nodes, 730 hrs/month + extended support year 1-2, 2 nodes x $0.1650/node-hr",
+			wantDefaults: "extended_support_year=1-2",
+		},
+		{
+			name: "pulumi names on attributes, year 3",
+			resource: goldenElastiCacheAttrs(map[string]any{
+				"engine": "redis", "numCacheNodes": 2, "supportType": "Extended", "extendedSupportYear": "3",
+			}),
+			wantCompute: 300.76,
+			wantFee:     481.8,
+			wantDetail:  "ElastiCache cache.r6g.large (redis), 2 nodes, 730 hrs/month + extended support year 3, 2 nodes x $0.3300/node-hr",
+		},
+		{
+			name: "engine defaults to redis",
+			resource: goldenElastiCache(map[string]string{
+				"supportType": "extended", "extended_support_year": "1",
+			}),
+			wantCompute:  150.38,
+			wantFee:      120.45,
+			wantDetail:   "ElastiCache cache.r6g.large (redis), 1 node, 730 hrs/month + extended support year 1-2, 1 node x $0.1650/node-hr",
+			wantDefaults: "engine=redis,num_nodes=1",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := projected(t, plugin, tc.resource)
+
+			requireValidBreakdown(t, resp)
+			assert.Len(t, resp.GetCostBreakdown(), 2)
+			assert.InDelta(t, tc.wantCompute, resp.GetCostBreakdown()[breakdownCompute], 1e-9)
+			assert.InDelta(t, tc.wantFee, resp.GetCostBreakdown()[breakdownExtendedSupport], 1e-9)
+			assert.InDelta(t, tc.wantCompute+tc.wantFee, resp.GetCostPerMonth(), 1e-9)
+			assert.InDelta(t, 0.206, resp.GetUnitPrice(), 1e-12)
+			assert.Equal(t, tc.wantDetail, resp.GetBillingDetail())
+			assert.Equal(t, tc.wantDefaults, resp.GetMetadata()[metadataKeyDefaultsApplied])
+		})
+	}
+}
+
+// TestElastiCacheExtendedSupport_NotPriced verifies engines and node types
+// without a published fee leave the estimate unchanged and say why.
+func TestElastiCacheExtendedSupport_NotPriced(t *testing.T) {
+	plugin := newExtendedSupportPlugin()
+
+	tests := []struct {
+		name       string
+		sku        string
+		engine     string
+		wantReason string
+	}{
+		{"valkey", "cache.r6g.large", "valkey", "no price published for cache.r6g.large Valkey in year 1-2"},
+		{"node type without a row", "cache.t4g.micro", "redis", "no price published for cache.t4g.micro Redis in year 1-2"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			untagged := goldenElastiCache(map[string]string{"engine": tc.engine})
+			untagged.Sku = tc.sku
+			want := projected(t, plugin, untagged)
+
+			tagged := goldenElastiCache(map[string]string{"engine": tc.engine, "support_type": "extended"})
+			tagged.Sku = tc.sku
+			got := projected(t, plugin, tagged)
+
+			assert.Empty(t, got.GetCostBreakdown())
+			assert.InDelta(t, want.GetCostPerMonth(), got.GetCostPerMonth(), 1e-12)
+			assert.Equal(t, want.GetMetadata(), got.GetMetadata())
+			assert.Equal(t, want.GetBillingDetail()+" (extended support not priced: "+tc.wantReason+")",
+				got.GetBillingDetail())
+		})
+	}
+}
+
+// TestElastiCacheExtendedSupport_InvalidYear verifies an unknown year on a
+// requested fee is rejected for ElastiCache too.
+func TestElastiCacheExtendedSupport_InvalidYear(t *testing.T) {
+	plugin := newExtendedSupportPlugin()
+
+	for _, year := range []string{"4", "year 3"} {
+		t.Run(year, func(t *testing.T) {
+			_, err := plugin.GetProjectedCost(t.Context(), &pbc.GetProjectedCostRequest{
+				Resource: goldenElastiCache(map[string]string{
+					"engine": "redis", "support_type": "extended", "extended_support_year": year,
+				}),
+			})
+			requireInvalidResource(t, err, `invalid extended_support_year "`+year+`": use "1-2" or "3"`)
+		})
+	}
+}

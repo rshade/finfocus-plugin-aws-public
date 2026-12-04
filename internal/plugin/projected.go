@@ -2224,6 +2224,12 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 		}
 	}
 
+	support, supportErr := parseExtendedSupportRequest(pricingTags(resource))
+	if supportErr != nil {
+		return nil, p.newErrorWithID(traceID, codes.InvalidArgument, supportErr.Error(),
+			pbc.ErrorCode_ERROR_CODE_INVALID_RESOURCE)
+	}
+
 	// Extract number of nodes (default: 1)
 	numNodes := 1
 	nodesDefaulted := true
@@ -2263,7 +2269,19 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 	}
 
 	// Calculate monthly cost: hourly_rate × num_nodes × hours_per_month
-	monthlyCost := hourlyRate * float64(numNodes) * carbon.HoursPerMonth
+	computeCost := hourlyRate * float64(numNodes) * carbon.HoursPerMonth
+	monthlyCost := computeCost
+
+	fee := p.elastiCacheExtendedSupportFee(support, nodeType, engine, numNodes)
+	p.logSkippedFee(traceID, serviceElastiCache, engine, "", fee)
+	var breakdown map[string]float64
+	if fee.priced() {
+		breakdown = map[string]float64{
+			breakdownCompute:         computeCost,
+			breakdownExtendedSupport: fee.monthly,
+		}
+		monthlyCost += fee.monthly
+	}
 
 	// Build billing detail
 	var billingDetail string
@@ -2272,6 +2290,7 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 	} else {
 		billingDetail = fmt.Sprintf("ElastiCache %s (%s), %d nodes, 730 hrs/month", nodeType, engine, numNodes)
 	}
+	billingDetail = fee.billingDetail(billingDetail)
 
 	p.logger.Debug().
 		Str("node_type", nodeType).
@@ -2289,6 +2308,9 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 	if nodesDefaulted {
 		dt.Add("num_nodes", "1", KindConfig)
 	}
+	if fee.priced() && support.yearDefaulted {
+		dt.Add(tagExtendedSupportYear, string(pricing.ExtendedSupportYears1To2), KindConfig)
+	}
 
 	resp := &pbc.GetProjectedCostResponse{
 		CostPerMonth:  monthlyCost,
@@ -2296,6 +2318,7 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 		Currency:      currencyUSD,
 		BillingDetail: billingDetail,
 		Metadata:      dt.Metadata(),
+		CostBreakdown: breakdown,
 	}
 
 	// Carbon estimation for ElastiCache cluster

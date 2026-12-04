@@ -135,6 +135,50 @@ func (p *AWSPublicPlugin) rdsExtendedSupportFee(
 	}
 }
 
+// elastiCacheExtendedSupportFee prices the ElastiCache extended support fee:
+// the published rate per node-hour for the node type, engine, and year, times
+// the node count, times 730 hours. AWS publishes it for Redis OSS only.
+func (p *AWSPublicPlugin) elastiCacheExtendedSupportFee(
+	req extendedSupportRequest,
+	nodeType, engine string,
+	numNodes int,
+) extendedSupportFee {
+	if !req.requested {
+		return extendedSupportFee{}
+	}
+	rate, found := p.pricing.ElastiCacheExtendedSupportPricePerHour(nodeType, engine, req.year)
+	if !found {
+		return skippedFee(req.year, fmt.Sprintf("no price published for %s %s in year %s",
+			nodeType, displayCacheEngine(engine), req.year))
+	}
+	nodes := "1 node"
+	if numNodes != 1 {
+		nodes = fmt.Sprintf("%d nodes", numNodes)
+	}
+	return extendedSupportFee{
+		monthly: rate * float64(numNodes) * carbon.HoursPerMonth,
+		rate:    rate,
+		units:   numNodes,
+		year:    req.year,
+		detail:  fmt.Sprintf("extended support year %s, %s x $%.4f/node-hr", req.year, nodes, rate),
+	}
+}
+
+// displayCacheEngine returns the Price List spelling of an ElastiCache engine
+// for messages, or the input when it is not a known engine.
+func displayCacheEngine(engine string) string {
+	switch strings.ToLower(engine) {
+	case "redis":
+		return "Redis"
+	case "memcached":
+		return "Memcached"
+	case "valkey":
+		return "Valkey"
+	default:
+		return engine
+	}
+}
+
 // logSkippedFee records why a requested extended support fee was not priced.
 // Only the named inputs are logged, never the descriptor attributes.
 func (p *AWSPublicPlugin) logSkippedFee(traceID, service, engine, version string, fee extendedSupportFee) {
