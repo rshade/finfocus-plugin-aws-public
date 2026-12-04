@@ -81,6 +81,9 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #514 `pricing`: io2 and io2a EBS storage is priced. AWS lists their
+  unit as `GB-month` instead of `GB-Mo`, so they were dropped and io2
+  volumes returned no estimate. [S]
 - [x] #515 `build`: `make build-region` and `make build-all-regions` stop on
   an unknown region instead of building fallback pricing under the region's
   name, and `scripts/region-tag.sh` is executable. [S]
