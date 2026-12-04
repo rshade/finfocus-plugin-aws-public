@@ -211,16 +211,28 @@ func displayCacheEngine(engine string) string {
 	}
 }
 
+// skippedFeeLog holds the inputs logged when a requested fee is not priced.
+type skippedFeeLog struct {
+	service string
+	// engine is the engine input as sent (lowercased), empty when none was sent.
+	engine string
+	// pricedEngine is the engine the base estimate used, which is the MySQL
+	// fallback for an absent or unrecognized RDS engine.
+	pricedEngine string
+	version      string
+}
+
 // logSkippedFee records why a requested extended support fee was not priced.
 // Only the named inputs are logged, never the descriptor attributes.
-func (p *AWSPublicPlugin) logSkippedFee(traceID, service, engine, version string, fee extendedSupportFee) {
+func (p *AWSPublicPlugin) logSkippedFee(traceID string, in skippedFeeLog, fee extendedSupportFee) {
 	if fee.skipReason == "" {
 		return
 	}
 	p.traceLogger(traceID, "GetProjectedCost").Warn().
-		Str("service", service).
-		Str("engine", engine).
-		Str("engine_version", version).
+		Str("service", in.service).
+		Str("engine", in.engine).
+		Str("priced_engine", in.pricedEngine).
+		Str("engine_version", in.version).
 		Str("year", string(fee.year)).
 		Str("reason", fee.skipReason).
 		Msg("extended support requested but not priced")

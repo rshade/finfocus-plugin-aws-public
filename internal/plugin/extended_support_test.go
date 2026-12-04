@@ -1,6 +1,8 @@
 package plugin
 
 import (
+	"bytes"
+	"encoding/json"
 	"maps"
 	"strings"
 	"testing"
@@ -123,6 +125,14 @@ func TestRDSExtendedSupport_Priced(t *testing.T) {
 			}), nil),
 			wantFee:    292.0,
 			wantDetail: "RDS db.m5.large PostgreSQL, 730 hrs/month + 100GB gp2 storage + extended support year 3, 2 vCPU x $0.2000/vCPU-hr",
+		},
+		{
+			name: "explicit year 1-2",
+			resource: goldenRDS(with(map[string]string{
+				"engine_version": "11.22", "support_type": "extended", "extended_support_year": "1-2",
+			}), nil),
+			wantFee:    146.0,
+			wantDetail: "RDS db.m5.large PostgreSQL, 730 hrs/month + 100GB gp2 storage + extended support year 1-2, 2 vCPU x $0.1000/vCPU-hr",
 		},
 		{
 			name: "year 2 is the 1-2 rate",
@@ -493,4 +503,28 @@ func TestExtendedSupport_EstimateCostUnchanged(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Zero(t, resp.GetCostMonthly())
+}
+
+// TestExtendedSupport_SkipLogNamesSentEngine verifies the "not priced" warning
+// logs the engine that was sent, not the MySQL fallback the base estimate
+// used, so an Aurora request is recognizable in the logs.
+func TestExtendedSupport_SkipLogNamesSentEngine(t *testing.T) {
+	var buf bytes.Buffer
+	plugin := newExtendedSupportPlugin()
+	plugin.logger = zerolog.New(&buf)
+
+	projected(t, plugin, goldenRDS(map[string]string{
+		"engine": "aurora-postgresql", "engine_version": "13.7", "support_type": "extended",
+	}, nil))
+
+	var entry map[string]any
+	for line := range bytes.Lines(buf.Bytes()) {
+		if bytes.Contains(line, []byte("extended support requested but not priced")) {
+			require.NoError(t, json.Unmarshal(line, &entry))
+		}
+	}
+	require.NotNil(t, entry, "no skip warning logged:\n%s", buf.String())
+	assert.Equal(t, "aurora-postgresql", entry["engine"])
+	assert.Equal(t, "MySQL", entry["priced_engine"])
+	assert.Equal(t, "engine aurora-postgresql is not supported", entry["reason"])
 }

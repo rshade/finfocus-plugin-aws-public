@@ -1274,7 +1274,12 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 
 	engineVersion := tags[tagEngineVersion]
 	fee := p.rdsExtendedSupportFee(support, engine, instanceType, engineVersion)
-	p.logSkippedFee(traceID, serviceRDS, normalizedEngine, engineVersion, fee)
+	p.logSkippedFee(traceID, skippedFeeLog{
+		service:      serviceRDS,
+		engine:       engine.input,
+		pricedEngine: normalizedEngine,
+		version:      engineVersion,
+	}, fee)
 	var breakdown map[string]float64
 	if fee.priced() {
 		breakdown = map[string]float64{
@@ -2273,7 +2278,12 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 	monthlyCost := computeCost
 
 	fee := p.elastiCacheExtendedSupportFee(support, nodeType, engine, numNodes)
-	p.logSkippedFee(traceID, serviceElastiCache, engine, "", fee)
+	p.logSkippedFee(traceID, skippedFeeLog{
+		service:      serviceElastiCache,
+		engine:       engine,
+		pricedEngine: displayCacheEngine(engine),
+		version:      "",
+	}, fee)
 	var breakdown map[string]float64
 	if fee.priced() {
 		breakdown = map[string]float64{
