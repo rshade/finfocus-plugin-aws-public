@@ -1619,9 +1619,9 @@ func TestExtractRDSEngine(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := extractRDSEngine(tt.tags).family
+			got := resolveRDSEngine(tt.tags).family
 			if got != tt.expected {
-				t.Errorf("extractRDSEngine(%v) = %q, want %q", tt.tags, got, tt.expected)
+				t.Errorf("resolveRDSEngine(%v) = %q, want %q", tt.tags, got, tt.expected)
 			}
 		})
 	}

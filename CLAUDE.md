@@ -153,8 +153,11 @@ are skipped. A present empty tag is returned so the caller can reject it
 
 `pricingTags` in `internal/plugin/attr_aliases.go` is the map estimators
 read. It copies tags, overlays attribute scalars, then writes each resolved
-alias onto the canonical key and every alias key. The incoming descriptor
-is cloned and left unchanged. Attribute values stay on the struct.
+alias onto the canonical key and every alias key. The Pulumi unknown
+placeholder (`pulumiUnknownValue` in `inputs.go`) counts as absent there,
+like an empty value, so an unknown attribute or alias never hides a known
+value. The incoming descriptor is cloned and left unchanged. Attribute
+values stay on the struct.
 
 Within one source, the earlier key wins. RDS checks the Pulumi name before
 the legacy snake_case name (`storageType`, then `storage_type`). Every other
@@ -614,7 +617,8 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
 - `resource_type`: "rds" or "aws:rds/instance:Instance"
 - `sku`: Instance class (e.g., "db.t3.medium"), falling back to the
   `instanceClass` or `instance_class` tag
-- Engine: `engine` (attribute or tag), resolved by the table in
+- Engine: `engine`, then `Engine` (attribute or tag), resolved for every
+  RPC by `resolveRDSEngine` and the table in
   `internal/plugin/rds_engine.go` to a Price List engine and edition:
   `oracle-ee`/`-cdb` to Oracle Enterprise, `oracle-se2`/`-cdb` to Oracle
   Standard Two, `sqlserver-ee|se|web|ex|dev-ee` to SQL Server Enterprise,

@@ -65,6 +65,8 @@ const (
 	testBYOL = "Bring your own license"
 	testBYOM = "Bring your own media"
 	testMkt  = "Marketplace"
+	// testNoLicense is the Price List model of MySQL and PostgreSQL rows.
+	testNoLicense = "No license required"
 )
 
 // testRDSVariant builds a variant whose Rank follows the client's default
@@ -77,7 +79,7 @@ func testRDSVariant(license, edition string, rate float64, vcpu int, unbundled b
 		licenseRank = 0
 	case testMkt:
 		licenseRank = 1
-	case "No license required", "":
+	case testNoLicense, "":
 		licenseRank = 2
 	}
 	editionRank := 1
@@ -137,6 +139,9 @@ func rdsUSEast1LicenseFees() map[string]pricing.RDSLicenseFee {
 // us-east-1 Price List rates (2026-12-02) for the classes the tests use.
 func rdsUSEast1Variants() map[string][]pricing.RDSInstanceVariant {
 	return map[string][]pricing.RDSInstanceVariant{
+		// Engines that sell no license: the label never names a model.
+		"db.m5.large/MySQL":      {testRDSVariant(testNoLicense, "", 0.171, 2, false)},
+		"db.m5.large/PostgreSQL": {testRDSVariant(testNoLicense, "", 0.178, 2, false)},
 		"db.m5.large/Oracle": {
 			testRDSVariant(testLI, "Standard Two", 0.438, 2, false),
 			testRDSVariant(testBYOL, "Standard Two", 0.171, 2, false),
@@ -181,10 +186,8 @@ func newRDSLicensePlugin() (*AWSPublicPlugin, *mockPricingClient) {
 	mock := newMockPricingClient("us-east-1", "USD")
 	mock.rdsVariants = rdsUSEast1Variants()
 	mock.rdsLicenseFees = rdsUSEast1LicenseFees()
-	mock.rdsInstancePrices["db.m5.large/MySQL"] = 0.171
 	mock.rdsInstancePrices["db.r5.large/MySQL"] = 0.24
 	mock.rdsInstancePrices["db.m6i.xlarge/MySQL"] = 0.342
-	mock.rdsInstancePrices["db.m5.large/PostgreSQL"] = 0.178
 	mock.rdsStoragePrices["gp2"] = 0.115
 	return NewAWSPublicPlugin("us-east-1", "test", mock, zerolog.Nop()), mock
 }
@@ -384,9 +387,12 @@ func rdsRecommendations(
 //   - Aurora and other engines the plugin does not price get none.
 func TestGetRecommendations_RDS_EngineFamilies(t *testing.T) {
 	plugin, mock := newRDSLicensePlugin()
-	mock.rdsInstancePrices["db.m5.large/MySQL"] = 0.171
-	mock.rdsInstancePrices["db.m6i.large/MySQL"] = 0.171
-	mock.rdsInstancePrices["db.m6g.large/MySQL"] = 0.152
+	mock.rdsVariants["db.m6i.large/MySQL"] = []pricing.RDSInstanceVariant{
+		testRDSVariant(testNoLicense, "", 0.171, 2, false),
+	}
+	mock.rdsVariants["db.m6g.large/MySQL"] = []pricing.RDSInstanceVariant{
+		testRDSVariant(testNoLicense, "", 0.152, 2, false),
+	}
 
 	t.Run("mysql generation upgrade keeps family and Graviton line", func(t *testing.T) {
 		recs := rdsRecommendations(t, plugin, "db.m5.large", map[string]string{"engine": "MySQL"})
@@ -611,6 +617,35 @@ func TestEstimateRDS_LicenseModelSources(t *testing.T) {
 		t.Errorf("license_model attribute over licenseModel tag: unit_price = %v, want 0.171",
 			snakeAttr.GetUnitPrice())
 	}
+
+	// The Pulumi unknown placeholder declares nothing, so it must not hide a
+	// value the host passed under the other name.
+	unknown := rdsTestResource("db.m5.large", map[string]string{
+		"engine": "oracle-se2", "license_model": "bring-your-own-license",
+	})
+	unknownAttrs, err := structpb.NewStruct(map[string]any{"licenseModel": pulumiUnknownValue})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown.Attributes = unknownAttrs
+	if got := projected(t, plugin, unknown).GetUnitPrice(); !approxEqual(got, 0.171) {
+		t.Errorf("unknown licenseModel attribute over license_model tag: unit_price = %v, want 0.171", got)
+	}
+}
+
+// TestResolveRDSEngine_CapitalizedKey verifies that every RPC reads the
+// engine from "engine", then "Engine". Recommendations already read both; the
+// cost RPCs priced {Engine: oracle-se2} as MySQL.
+func TestResolveRDSEngine_CapitalizedKey(t *testing.T) {
+	plugin, _ := newRDSLicensePlugin()
+	resp := projected(t, plugin, rdsTestResource("db.m5.large", map[string]string{"Engine": "oracle-se2"}))
+	if !approxEqual(resp.GetUnitPrice(), 0.438) || !strings.Contains(resp.GetBillingDetail(), "Oracle Standard Two") {
+		t.Errorf("GetProjectedCost = %v, %q; want 0.438 for Oracle Standard Two",
+			resp.GetUnitPrice(), resp.GetBillingDetail())
+	}
+	if got := resolveRDSEngine(map[string]string{"engine": "mysql", "Engine": "oracle-se2"}); got.priceList != "MySQL" {
+		t.Errorf("engine beats Engine: got %q, want MySQL", got.priceList)
+	}
 }
 
 // TestRDSLicenseShare verifies the hourly license share used for
@@ -647,31 +682,38 @@ func TestRDSLicenseShare(t *testing.T) {
 }
 
 // TestEstimateRDS_LicenseModelUnrecognizedLogs verifies that an unrecognized
-// licenseModel logs one warning naming the field, and that empty values and
-// the Pulumi placeholder log nothing (FR-006).
+// licenseModel logs one warning naming the field and the RPC, never the value
+// itself, and that empty values and the Pulumi placeholder log nothing
+// (FR-006). GetProjectedCost and GetPricingSpec both warn.
 func TestEstimateRDS_LicenseModelUnrecognizedLogs(t *testing.T) {
 	for _, tc := range []struct {
 		value    string
 		wantWarn bool
-	}{{"byol", true}, {"", false}, {pulumiUnknownValue, false}} {
+	}{{"Not-A-Model-7f3", true}, {"", false}, {pulumiUnknownValue, false}} {
 		var logs bytes.Buffer
 		mock := newMockPricingClient("us-east-1", "USD")
 		mock.rdsVariants = rdsUSEast1Variants()
 		mock.rdsStoragePrices["gp2"] = 0.115
 		plugin := NewAWSPublicPlugin("us-east-1", "test", mock, zerolog.New(&logs).Level(zerolog.WarnLevel))
-
-		projected(t, plugin, rdsTestResource("db.m5.large", map[string]string{
+		resource := rdsTestResource("db.m5.large", map[string]string{
 			"engine": "oracle-se2", "licenseModel": tc.value,
-		}))
-		warned := strings.Contains(logs.String(), `"field":"licenseModel"`)
-		if warned != tc.wantWarn {
-			t.Errorf(
-				"licenseModel %q: warning logged = %v, want %v; logs: %s",
-				tc.value,
-				warned,
-				tc.wantWarn,
-				logs.String(),
-			)
+		})
+
+		projected(t, plugin, resource)
+		if _, err := plugin.GetPricingSpec(t.Context(), &pbc.GetPricingSpecRequest{Resource: resource}); err != nil {
+			t.Fatalf("GetPricingSpec: %v", err)
+		}
+		out := logs.String()
+		for _, operation := range []string{"GetProjectedCost", "GetPricingSpec"} {
+			warned := strings.Contains(out, `"field":"licenseModel"`) &&
+				strings.Contains(out, `"operation":"`+operation+`"`)
+			if warned != tc.wantWarn {
+				t.Errorf("licenseModel %q, %s: warning logged = %v, want %v; logs: %s",
+					tc.value, operation, warned, tc.wantWarn, out)
+			}
+		}
+		if tc.value != "" && strings.Contains(out, tc.value) {
+			t.Errorf("licenseModel %q: the value reached the log: %s", tc.value, out)
 		}
 	}
 }
@@ -691,6 +733,16 @@ func TestRDSLicenseModelNotSold(t *testing.T) {
 		`not found in pricing data`
 	if resp.GetCostPerMonth() != 0 || resp.GetBillingDetail() != wantDetail {
 		t.Errorf("GetProjectedCost = %v, %q; want 0, %q", resp.GetCostPerMonth(), resp.GetBillingDetail(), wantDetail)
+	}
+
+	// An engine that names no edition still names the model it could not find.
+	noEdition := projected(t, plugin, rdsTestResource("db.m5.large", map[string]string{
+		"engine": "oracle", "licenseModel": "bring-your-own-media",
+	}))
+	const wantNoEdition = `RDS Oracle (license model bring-your-own-media) instance type "db.m5.large" ` +
+		`not found in pricing data`
+	if noEdition.GetBillingDetail() != wantNoEdition {
+		t.Errorf("engine oracle: billing_detail = %q, want %q", noEdition.GetBillingDetail(), wantNoEdition)
 	}
 
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -736,6 +788,21 @@ func TestRDSPricingSpec_LicenseModel(t *testing.T) {
 		t.Errorf("GetPricingSpec = %v, %q; want 0.171 and %q",
 			spec.GetSpec().GetRatePerUnit(), spec.GetSpec().GetAssumptions(), want)
 	}
+
+	for value, note := range map[string]string{
+		"":     "license model defaulted to License included",
+		"byol": `licenseModel "byol" not recognized; default license model used`,
+	} {
+		spec, err := plugin.GetPricingSpec(t.Context(), &pbc.GetPricingSpecRequest{
+			Resource: rdsTestResource("db.m5.large", map[string]string{"engine": "oracle-se2", "licenseModel": value}),
+		})
+		if err != nil {
+			t.Fatalf("GetPricingSpec: %v", err)
+		}
+		if !slices.Contains(spec.GetSpec().GetAssumptions(), note) {
+			t.Errorf("licenseModel %q: assumptions = %q, want %q", value, spec.GetSpec().GetAssumptions(), note)
+		}
+	}
 }
 
 // TestEstimateRDS_LicenseWithExtendedSupport verifies that the license share
@@ -755,6 +822,13 @@ func TestEstimateRDS_LicenseWithExtendedSupport(t *testing.T) {
 	if !approxEqual(resp.GetUnitPrice(), 0.438) {
 		t.Errorf("unit_price = %v, want 0.438 (extended support stays out)", resp.GetUnitPrice())
 	}
+
+	// With no license share (BYOL) there is no license component at all.
+	byol := projected(t, plugin, rdsTestResource("db.m5.large", map[string]string{
+		"engine": "oracle-se2", "support_type": "extended", "engine_version": "19.0.0.0",
+		"licenseModel": "bring-your-own-license",
+	}))
+	assertBreakdown(t, byol, map[string]float64{"compute": 124.83, "storage": 2.3, "extended_support": 146})
 }
 
 // TestGetRecommendations_RDS_DeclaredLicenseModel verifies that a declared

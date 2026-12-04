@@ -145,4 +145,32 @@ func TestPricingTags_SourcePrecedence(t *testing.T) {
 		assert.Equal(t, "gp3", tags["storage_type"])
 		assert.Equal(t, "gp3", tags["storageType"])
 	})
+
+	t.Run("pulumi unknown attribute does not hide a tag", func(t *testing.T) {
+		t.Parallel()
+		attrs, err := structpb.NewStruct(map[string]any{
+			"engine":       pulumiUnknownValue,
+			"licenseModel": pulumiUnknownValue,
+		})
+		require.NoError(t, err)
+		tags := pricingTags(&pbc.ResourceDescriptor{
+			ResourceType: "rds",
+			Attributes:   attrs,
+			Tags:         map[string]string{"engine": "oracle-se2", "license_model": "bring-your-own-license"},
+		})
+		assert.Equal(t, "oracle-se2", tags["engine"])
+		assert.Equal(t, "bring-your-own-license", tags["licenseModel"])
+		assert.Equal(t, "bring-your-own-license", tags["license_model"])
+	})
+
+	t.Run("pulumi unknown tag does not hide its alias tag", func(t *testing.T) {
+		t.Parallel()
+		tags := pricingTags(&pbc.ResourceDescriptor{
+			ResourceType: "rds",
+			Tags: map[string]string{
+				"licenseModel": pulumiUnknownValue, "license_model": "bring-your-own-license",
+			},
+		})
+		assert.Equal(t, "bring-your-own-license", tags["licenseModel"])
+	})
 }

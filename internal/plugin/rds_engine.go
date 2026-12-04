@@ -97,12 +97,12 @@ type rdsEngine struct {
 	defaulted bool
 }
 
-// resolveRDSEngine maps the "engine" input to the Price List engine and
-// edition. GetProjectedCost, GetActualCost, GetPricingSpec, and
-// recommendations all use it, so they look up the same index key. An absent
-// or unrecognized engine is priced as MySQL.
+// resolveRDSEngine maps the engine input ("engine", then the capitalized
+// "Engine") to the Price List engine and edition. GetProjectedCost,
+// GetActualCost, GetPricingSpec, and recommendations all use it, so they look
+// up the same index key. An absent or unrecognized engine is priced as MySQL.
 func resolveRDSEngine(tags map[string]string) rdsEngine {
-	return resolveRDSEngineValue(tags["engine"])
+	return resolveRDSEngineValue(firstTag(tags, "engine", "Engine"))
 }
 
 // resolveRDSEngineValue is resolveRDSEngine for a raw engine value.

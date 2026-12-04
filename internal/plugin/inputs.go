@@ -10,6 +10,11 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
+// pulumiUnknownValue is the placeholder Pulumi sends for a property whose
+// value is not known until the resource is created, such as licenseModel
+// during a create preview. It means "not declared".
+const pulumiUnknownValue = "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
+
 // resourceInputs is the only reader of resource pricing inputs.
 //
 // Precedence follows ResourceDescriptor.attributes: an unset or empty

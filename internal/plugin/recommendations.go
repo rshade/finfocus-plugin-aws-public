@@ -556,17 +556,6 @@ func (p *AWSPublicPlugin) getEBSRecommendations(
 	}}
 }
 
-// extractRDSEngine resolves the database engine from resource tags. It reads
-// "engine", then the capitalized "Engine" variant, and resolves the value
-// with the same table GetProjectedCost uses.
-func extractRDSEngine(tags map[string]string) rdsEngine {
-	engine := tags["engine"]
-	if engine == "" {
-		engine = tags["Engine"]
-	}
-	return resolveRDSEngineValue(engine)
-}
-
 // rdsLookup is what an RDS instance is priced by in recommendations: its
 // engine and its declared license model.
 type rdsLookup struct {
@@ -577,7 +566,7 @@ type rdsLookup struct {
 // extractRDSLookup resolves the engine and the declared license model from
 // resource tags.
 func extractRDSLookup(tags map[string]string) rdsLookup {
-	return rdsLookup{engine: extractRDSEngine(tags), license: parseRDSLicenseModel(tags)}
+	return rdsLookup{engine: resolveRDSEngine(tags), license: parseRDSLicenseModel(tags)}
 }
 
 // rdsRecommendationRates looks up the hourly rate of the current RDS class

@@ -95,7 +95,7 @@ func (p *AWSPublicPlugin) GetPricingSpec(
 	case serviceLambda:
 		spec = p.lambdaPricingSpec(resource)
 	case serviceRDS:
-		spec = p.rdsPricingSpec(resource)
+		spec = p.rdsPricingSpec(traceID, resource)
 	case serviceDynamoDB:
 		spec = p.dynamoDBPricingSpec(resource)
 	case serviceEKS:
@@ -329,11 +329,11 @@ func (p *AWSPublicPlugin) lambdaPricingSpec(resource *pbc.ResourceDescriptor) *p
 }
 
 // rdsPricingSpec returns the pricing specification for RDS instances.
-func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.PricingSpec {
+func (p *AWSPublicPlugin) rdsPricingSpec(traceID string, resource *pbc.ResourceDescriptor) *pbc.PricingSpec {
 	instanceType := resource.GetSku()
 	tags := pricingTags(resource)
 	engine := resolveRDSEngine(tags)
-	license := parseRDSLicenseModel(tags)
+	license := p.parseRDSLicenseModelLogged(traceID, "GetPricingSpec", tags)
 
 	rate, found := p.pricing.RDSInstancePrice(pricing.RDSInstanceQuery{
 		InstanceType: instanceType,

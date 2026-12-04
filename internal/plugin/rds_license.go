@@ -7,11 +7,6 @@ import (
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pricing"
 )
 
-// pulumiUnknownValue is the placeholder Pulumi sends for a property whose
-// value is not known until the resource is created, such as licenseModel
-// during a create preview. It means "not declared".
-const pulumiUnknownValue = "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
-
 const (
 	rdsTagLicenseModel       = "licenseModel"
 	rdsTagLicenseModelLegacy = "license_model"
@@ -194,12 +189,15 @@ func (d rdsLicenseDetail) recordDefault(dt *DefaultsTracker) {
 }
 
 // parseRDSLicenseModelLogged parses the declared license model and logs a
-// warning naming the field when the value is not recognized. The value
-// itself goes to billing_detail, not to the log.
-func (p *AWSPublicPlugin) parseRDSLicenseModelLogged(traceID string, tags map[string]string) rdsLicenseModel {
+// warning naming the field and the RPC when the value is not recognized. The
+// value itself goes to billing_detail, not to the log.
+func (p *AWSPublicPlugin) parseRDSLicenseModelLogged(
+	traceID, operation string,
+	tags map[string]string,
+) rdsLicenseModel {
 	license := parseRDSLicenseModel(tags)
 	if license.unrecognized != "" {
-		p.traceLogger(traceID, "GetProjectedCost").Warn().
+		p.traceLogger(traceID, operation).Warn().
 			Str("field", rdsTagLicenseModel).
 			Msg("unrecognized RDS licenseModel, using the default license model")
 	}

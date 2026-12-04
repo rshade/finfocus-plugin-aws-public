@@ -172,8 +172,11 @@ func (m *mockPricingClient) RDSInstancePrice(q pricing.RDSInstanceQuery) (pricin
 	if variants, ok := m.rdsVariants[key]; ok {
 		return pricing.SelectRDSInstanceRate(variants, q, m.rdsLicenseFees)
 	}
+	// Legacy entries carry no license model, so a query that filters by one
+	// finds nothing, as it does for MySQL and PostgreSQL rows in the Price
+	// List. Tests that need a license model use rdsVariants.
 	price, found := m.rdsInstancePrices[key]
-	if !found {
+	if !found || q.LicenseModel != "" {
 		return pricing.RDSInstanceRate{}, false
 	}
 	return pricing.RDSInstanceRate{HourlyRate: price, VCPU: m.rdsInstanceVCPUs[key]}, true

@@ -266,7 +266,9 @@ func elbSKU(raw string) string {
 // Tag values are copied first. Attribute scalars replace the same key, so
 // attributes win. Each alias is then resolved with the input lookup and
 // written to the canonical key when the resolved value is non-empty. The
-// descriptor is not modified.
+// Pulumi unknown placeholder counts as absent, like an empty value, so it
+// never hides a value passed under the same or another name. The descriptor
+// is not modified.
 func pricingTags(resource *pbc.ResourceDescriptor) map[string]string {
 	if resource == nil {
 		return map[string]string{}
@@ -276,14 +278,14 @@ func pricingTags(resource *pbc.ResourceDescriptor) map[string]string {
 	maps.Copy(out, in.tags)
 	if in.attrs != nil {
 		for key, value := range in.attrs.GetFields() {
-			if s, ok := scalarString(value); ok {
+			if s, ok := scalarString(value); ok && s != pulumiUnknownValue {
 				out[key] = s
 			}
 		}
 	}
 	service := detectService(normalizeResourceType(resource.GetResourceType()))
 	for canonical, keys := range aliasLookupKeys(service) {
-		v, ok := in.String(keys...)
+		v, ok := knownString(in, keys)
 		if !ok || v == "" {
 			continue
 		}
@@ -293,6 +295,23 @@ func pricingTags(resource *pbc.ResourceDescriptor) map[string]string {
 		}
 	}
 	return out
+}
+
+// knownString is resourceInputs.String with the Pulumi unknown placeholder
+// skipped: every attribute key is still checked before any tag, and a
+// present empty tag is still returned.
+func knownString(in resourceInputs, keys []string) (string, bool) {
+	for _, key := range keys {
+		if s, ok := attributeString(in.attrs, key); ok && s != "" && s != pulumiUnknownValue {
+			return s, true
+		}
+	}
+	for _, key := range keys {
+		if v, ok := in.tags[key]; ok && v != pulumiUnknownValue {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 // aliasLookupKeys groups alias pairs by canonical key.

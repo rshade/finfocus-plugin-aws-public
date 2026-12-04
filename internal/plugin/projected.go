@@ -1186,7 +1186,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	// Multi-AZ affects carbon estimation only
 	multiAZ := strings.EqualFold(firstTag(tags, rdsTagMultiAZ, rdsTagMultiAZLegacy), "true")
 
-	license := p.parseRDSLicenseModelLogged(traceID, tags)
+	license := p.parseRDSLicenseModelLogged(traceID, "GetProjectedCost", tags)
 
 	// Lookup instance hourly rate
 	rate, found := p.pricing.RDSInstancePrice(pricing.RDSInstanceQuery{
