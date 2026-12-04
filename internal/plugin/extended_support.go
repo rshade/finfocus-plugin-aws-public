@@ -91,6 +91,20 @@ func (f extendedSupportFee) billingDetail(base string) string {
 	}
 }
 
+// pricingSpecAssumption is the GetPricingSpec assumption line for the fee,
+// or "" when the fee was not requested.
+func (f extendedSupportFee) pricingSpecAssumption(unit string) string {
+	switch {
+	case f.priced():
+		return fmt.Sprintf("Extended support year %s: $%.4f per %s-hour x %d %s, billed in addition",
+			f.year, f.rate, unit, f.units, unit)
+	case f.skipReason != "":
+		return "Extended support not priced: " + f.skipReason
+	default:
+		return ""
+	}
+}
+
 func skippedFee(year pricing.ExtendedSupportYear, reason string) extendedSupportFee {
 	return extendedSupportFee{year: year, skipReason: reason}
 }
@@ -133,6 +147,18 @@ func (p *AWSPublicPlugin) rdsExtendedSupportFee(
 		detail: fmt.Sprintf("extended support year %s, %d vCPU x $%.4f/vCPU-hr",
 			req.year, vcpu, rate.PerVCPUHour),
 	}
+}
+
+// rdsExtendedSupportAssumption is the GetPricingSpec assumption line for an
+// RDS request, or "" when the fee was not requested. GetPricingSpec returns
+// no error for a bad input, so an unknown year is stated as not priced.
+func (p *AWSPublicPlugin) rdsExtendedSupportAssumption(instanceType string, tags map[string]string) string {
+	req, err := parseExtendedSupportRequest(tags)
+	if err != nil {
+		return "Extended support not priced: " + err.Error()
+	}
+	fee := p.rdsExtendedSupportFee(req, resolveRDSEngine(tags), instanceType, tags[tagEngineVersion])
+	return fee.pricingSpecAssumption("vCPU")
 }
 
 // elastiCacheExtendedSupportFee prices the ElastiCache extended support fee:

@@ -1,7 +1,9 @@
 package plugin
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
@@ -10,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // Rates from the us-east-1 Price List (RDS 2026-12-02, ElastiCache 2026-11-25).
@@ -394,4 +398,100 @@ func TestElastiCacheExtendedSupport_InvalidYear(t *testing.T) {
 			requireInvalidResource(t, err, `invalid extended_support_year "`+year+`": use "1-2" or "3"`)
 		})
 	}
+}
+
+// TestExtendedSupport_ActualCostIncludesFee verifies GetActualCost prices from
+// the same estimators, so the fee is included and pro-rated by runtime.
+func TestExtendedSupport_ActualCostIncludesFee(t *testing.T) {
+	plugin := newExtendedSupportPlugin()
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name     string
+		resource *pbc.ResourceDescriptor
+		monthly  float64
+	}{
+		{"rds", goldenRDS(map[string]string{
+			"engine": "postgres", "engine_version": "11.22", "allocatedStorage": "100", "storageType": "gp2",
+			"support_type": "extended",
+		}, nil), 287.44},
+		{"elasticache", goldenElastiCache(map[string]string{
+			"engine": "redis", "num_nodes": "2", "support_type": "extended", "extended_support_year": "3",
+		}), 782.56},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.InDelta(t, tc.monthly, projected(t, plugin, tc.resource).GetCostPerMonth(), 1e-9)
+
+			resp, err := plugin.GetActualCost(t.Context(), &pbc.GetActualCostRequest{
+				ResourceId: "extended-" + tc.name,
+				Start:      timestamppb.New(from),
+				End:        timestamppb.New(from.Add(365 * time.Hour)),
+				Resource:   tc.resource,
+			})
+			require.NoError(t, err)
+			require.Len(t, resp.GetResults(), 1)
+			assert.InDelta(t, tc.monthly/2, resp.GetResults()[0].GetCost(), 0.01)
+		})
+	}
+}
+
+// TestRDSExtendedSupport_PricingSpec verifies GetPricingSpec for RDS keeps the
+// instance hourly rate and states the fee as an assumption.
+func TestRDSExtendedSupport_PricingSpec(t *testing.T) {
+	plugin := newExtendedSupportPlugin()
+
+	tests := []struct {
+		name string
+		tags map[string]string
+		want string
+	}{
+		{"priced", map[string]string{"engine": "postgres", "engine_version": "11.22", "support_type": "extended"},
+			"Extended support year 1-2: $0.1000 per vCPU-hour x 2 vCPU, billed in addition"},
+		{"not priced", map[string]string{"engine": "postgres", "support_type": "extended"},
+			"Extended support not priced: engine_version is required"},
+		{"invalid year", map[string]string{
+			"engine": "postgres", "engine_version": "11.22", "support_type": "extended", "extended_support_year": "4",
+		}, `Extended support not priced: invalid extended_support_year "4": use "1-2" or "3"`},
+		{"not requested", map[string]string{"engine": "postgres", "engine_version": "11.22"}, ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := plugin.GetPricingSpec(t.Context(), &pbc.GetPricingSpecRequest{Resource: goldenRDS(tc.tags, nil)})
+			require.NoError(t, err)
+
+			spec := resp.GetSpec()
+			assert.InDelta(t, esPostgresM5Large, spec.GetRatePerUnit(), 1e-12, "rate_per_unit must stay the unit_price")
+			var fee []string
+			for _, a := range spec.GetAssumptions() {
+				if strings.HasPrefix(a, "Extended support") {
+					fee = append(fee, a)
+				}
+			}
+			if tc.want == "" {
+				assert.Empty(t, fee)
+				return
+			}
+			assert.Equal(t, []string{tc.want}, fee)
+		})
+	}
+}
+
+// TestExtendedSupport_EstimateCostUnchanged verifies EstimateCost still
+// returns $0 for RDS with supportType=extended; it does not price RDS.
+func TestExtendedSupport_EstimateCostUnchanged(t *testing.T) {
+	plugin := newExtendedSupportPlugin()
+	attrs, err := structpb.NewStruct(map[string]any{
+		"instanceClass": "db.m5.large", "engine": "postgres", "engineVersion": "11.22", "supportType": "extended",
+	})
+	require.NoError(t, err)
+
+	resp, err := plugin.EstimateCost(t.Context(), &pbc.EstimateCostRequest{
+		ResourceType: "aws:rds/instance:Instance",
+		Attributes:   attrs,
+	})
+	require.NoError(t, err)
+	assert.Zero(t, resp.GetCostMonthly())
 }
