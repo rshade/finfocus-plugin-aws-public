@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.1](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.0...v0.3.1) (2026-12-04)
+
+
+### Features
+
+* **plugin:** price RDS and ElastiCache extended support from support_type ([#520](https://github.com/rshade/finfocus-plugin-aws-public/issues/520)) ([b4dff65](https://github.com/rshade/finfocus-plugin-aws-public/commit/b4dff65d288df777bc7ca64b448d3f71050e404b)), closes [#510](https://github.com/rshade/finfocus-plugin-aws-public/issues/510)
+
+
+### Bug Fixes
+
+* **build:** stop region builds when no build tag resolves ([#517](https://github.com/rshade/finfocus-plugin-aws-public/issues/517)) ([9240f0f](https://github.com/rshade/finfocus-plugin-aws-public/commit/9240f0f11ff79eb6c727a4ca6bdf899a3d9907c7))
+* **deps:** update go dependencies ([#506](https://github.com/rshade/finfocus-plugin-aws-public/issues/506)) ([1d41966](https://github.com/rshade/finfocus-plugin-aws-public/commit/1d4196625752b757ae848d9faa7c3a80b102e0b0))
+* **plugin:** price RDS by engine edition, license model, and SQL Server license ([#521](https://github.com/rshade/finfocus-plugin-aws-public/issues/521)) ([745531f](https://github.com/rshade/finfocus-plugin-aws-public/commit/745531fed2b37e525d5f598fcfefbf7592ceb1e1)), closes [#511](https://github.com/rshade/finfocus-plugin-aws-public/issues/511)
+* **pricing:** index EBS storage at the Single-AZ base rate ([#508](https://github.com/rshade/finfocus-plugin-aws-public/issues/508)) ([d8a4622](https://github.com/rshade/finfocus-plugin-aws-public/commit/d8a46227075c32470736d604531156729a06692b))
+* **pricing:** price io2 EBS storage listed in GB-month ([#518](https://github.com/rshade/finfocus-plugin-aws-public/issues/518)) ([9e3a560](https://github.com/rshade/finfocus-plugin-aws-public/commit/9e3a5607e904e50a2ccab4cb910f0bd1a68e730a)), closes [#514](https://github.com/rshade/finfocus-plugin-aws-public/issues/514)
+
 ## [0.3.0](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.2.5...v0.3.0) (2026-11-20)
 
 
