@@ -243,7 +243,7 @@ func TestGetPricingSpec_Lambda(t *testing.T) {
 // TestGetPricingSpec_RDS verifies RDS pricing specification retrieval.
 func TestGetPricingSpec_RDS(t *testing.T) {
 	mock := newMockPricingClient("us-east-1", "USD")
-	mock.rdsInstancePrices["db.t3.medium/mysql"] = 0.068
+	mock.rdsInstancePrices["db.t3.medium/MySQL"] = 0.068
 	logger := zerolog.New(nil).Level(zerolog.InfoLevel)
 	plugin := NewAWSPublicPlugin("us-east-1", "test-version", mock, logger)
 
@@ -262,8 +262,35 @@ func TestGetPricingSpec_RDS(t *testing.T) {
 	assert.Equal(t, "per_hour", resp.GetSpec().GetBillingMode())
 	assert.Equal(t, 0.068, resp.GetSpec().GetRatePerUnit())
 	assert.Equal(t, "hour", resp.GetSpec().GetUnit())
-	assert.Contains(t, resp.GetSpec().GetDescription(), "mysql")
+	assert.Contains(t, resp.GetSpec().GetDescription(), "MySQL")
 	assert.Equal(t, "aws-public", resp.GetSpec().GetSource())
+}
+
+// TestGetPricingSpec_RDS_UsesPriceListEngine verifies GetPricingSpec looks up
+// the RDS instance rate under the price-list engine name, like GetProjectedCost.
+//
+// The pricing client indexes RDS instances as "instanceType/databaseEngine"
+// with the Price List engine name ("PostgreSQL", "MySQL"). A spec request with
+// engine "postgres" must resolve to "PostgreSQL" through the same engine
+// normalization the estimator uses, or the real client never finds a rate.
+func TestGetPricingSpec_RDS_UsesPriceListEngine(t *testing.T) {
+	mock := newMockPricingClient("us-east-1", "USD")
+	mock.rdsInstancePrices["db.t3.medium/PostgreSQL"] = 0.072
+	plugin := NewAWSPublicPlugin("us-east-1", "test-version", mock, zerolog.Nop())
+
+	resp, err := plugin.GetPricingSpec(context.Background(), &pbc.GetPricingSpecRequest{
+		Resource: &pbc.ResourceDescriptor{
+			Provider:     "aws",
+			ResourceType: "aws:rds/instance:Instance",
+			Sku:          "db.t3.medium",
+			Region:       "us-east-1",
+			Tags:         map[string]string{"engine": "postgres"},
+		},
+	})
+
+	require.NoError(t, err)
+	assert.InDelta(t, 0.072, resp.GetSpec().GetRatePerUnit(), 1e-9)
+	assert.Contains(t, resp.GetSpec().GetDescription(), "PostgreSQL")
 }
 
 // TestGetPricingSpec_DynamoDB_OnDemand verifies DynamoDB on-demand pricing spec.

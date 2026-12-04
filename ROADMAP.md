@@ -81,6 +81,11 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #510 `plugin`: RDS and ElastiCache extended support fees are priced
+  when `support_type=extended` (RDS per vCPU-hour by engine major version,
+  ElastiCache Redis per node-hour), for years 1-2 or 3, with a
+  `cost_breakdown`. `GetPricingSpec` for RDS now finds real rates by
+  resolving the engine like `GetProjectedCost`. [M]
 - [x] #514 `pricing`: io2 and io2a EBS storage is priced. AWS lists their
   unit as `GB-month` instead of `GB-Mo`, so they were dropped and io2
   volumes returned no estimate. [S]

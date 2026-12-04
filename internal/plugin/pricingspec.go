@@ -329,10 +329,8 @@ func (p *AWSPublicPlugin) lambdaPricingSpec(resource *pbc.ResourceDescriptor) *p
 // rdsPricingSpec returns the pricing specification for RDS instances.
 func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.PricingSpec {
 	instanceType := resource.GetSku()
-	engine := defaultRDSEngine
-	if e, ok := pricingTags(resource)["engine"]; ok && e != "" {
-		engine = e
-	}
+	tags := pricingTags(resource)
+	engine := resolveRDSEngine(tags).priceList
 
 	hourlyRate, found := p.pricing.RDSOnDemandPricePerHour(instanceType, engine)
 	if !found {
@@ -351,6 +349,17 @@ func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.
 		}
 	}
 
+	assumptions := []string{
+		fmt.Sprintf("Database engine: %s", engine),
+		"Single-AZ deployment",
+		"Storage costs billed separately",
+		"Backup storage not included",
+		"Read replicas billed separately",
+	}
+	if line := p.rdsExtendedSupportAssumption(instanceType, tags); line != "" {
+		assumptions = append(assumptions, line)
+	}
+
 	return &pbc.PricingSpec{
 		Provider:     resource.GetProvider(),
 		ResourceType: resource.GetResourceType(),
@@ -362,13 +371,7 @@ func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.
 		Unit:         unitHour,
 		Description:  fmt.Sprintf("RDS %s instance with %s engine", instanceType, engine),
 		Source:       sourceAWSPublic,
-		Assumptions: []string{
-			fmt.Sprintf("Database engine: %s", engine),
-			"Single-AZ deployment",
-			"Storage costs billed separately",
-			"Backup storage not included",
-			"Read replicas billed separately",
-		},
+		Assumptions:  assumptions,
 	}
 }
 

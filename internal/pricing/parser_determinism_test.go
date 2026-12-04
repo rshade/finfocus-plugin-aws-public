@@ -70,6 +70,9 @@ func newParserTestClient() *Client {
 		rdsInstanceIndex: make(map[string]rdsInstancePrice),
 		rdsStorageIndex:  make(map[string]rdsStoragePrice),
 		elasticacheIndex: make(map[string]elasticacheInstancePrice),
+
+		rdsExtendedSupportIndex:         make(map[string]float64),
+		elasticacheExtendedSupportIndex: make(map[string]float64),
 	}
 }
 

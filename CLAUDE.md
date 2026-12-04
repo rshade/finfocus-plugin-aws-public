@@ -623,9 +623,46 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
   - Multi-AZ: `multiAz`, then `multi_az`. Only affects carbon (2×)
 - The same names on `attributes` win over tags. `pricingTags` writes the
   winning value onto both the Pulumi name and the legacy name.
-- `cost_per_month`: (hourly_rate × 730) + (storage_rate × size_GB)
+- Engine resolution is `resolveRDSEngine` (`projected.go`), shared by
+  `estimateRDS` and `rdsPricingSpec`. It returns the Price List name
+  (`PostgreSQL`), because the RDS index key is `instanceType/databaseEngine`
+  with that spelling. Mocks must use it too (`db.t3.medium/MySQL`, not
+  `/mysql`), or a test can pass against a lookup that never hits real data.
+- `cost_per_month`: (hourly_rate × 730) + (storage_rate × size_GB), plus the
+  extended support fee when priced (see below)
 - `billing_detail`: `RDS <class> <engine>, 730 hrs/month + <size>GB <type> storage`,
   plus a `(... defaulted ...)` note for each defaulted value
+
+### Extended support (RDS, ElastiCache)
+
+- Requested only by `support_type=extended` (alias `supportType`, any case).
+  The phase is never inferred from `engine_version`.
+- `extended_support_year` (alias `extendedSupportYear`): `1-2` default
+  (`1`, `2` also accepted) or `3`. An empty value is the default and is
+  recorded as `extended_support_year=1-2` in `defaults_applied`. Any other
+  value returns `InvalidArgument` with `ERROR_CODE_INVALID_RESOURCE`, and is
+  not read at all without `support_type=extended`.
+- RDS fee: rate per vCPU-hour for `databaseEngine`, `engineMajorVersion`, and
+  year, times the `vcpu` of the indexed instance row (it varies by engine for
+  some classes), times 730. `engine_version` (alias `engineVersion`) is
+  matched by longest dotted prefix (`8.0.35` to `8.0`; `8.4.3` matches
+  nothing). With no engine input the fee uses MySQL, like the base rate.
+- RDS rows have no `productFamily`; they are matched by attributes, and only
+  `vCPU-hour` units are kept (Aurora Serverless v2 `ACU-Hr` rows share a key).
+- ElastiCache fee: rate per node-hour (`ExtendedSupportYr1_Yr2-NodeUsage` or
+  `ExtendedSupportYr3-NodeUsage`, region prefix in every region, us-east-1
+  included) times nodes times 730. Redis OSS only.
+- A priced fee sets `cost_breakdown` (RDS `compute`, `storage`,
+  `extended_support`; ElastiCache `compute`, `extended_support`) and
+  `cost_per_month` is their sum. Tests must run every breakdown through
+  `pluginsdk.ValidateGetProjectedCostResponse`; the SDK server does not.
+- A requested fee that cannot be priced leaves the response unchanged except
+  for the billing detail suffix `(extended support not priced: <reason>)`.
+- `GetActualCost` includes the fee through the same estimators.
+  `GetPricingSpec` for RDS adds one assumption line. `EstimateCost` still
+  returns $0 for both services.
+- `testdata/golden/extended_support/` pins responses without the fee;
+  `go test ./internal/plugin/ -run TestGolden_ -update-golden` rewrites them.
 
 ### Auto Scaling Groups (ASG)
 
@@ -867,11 +904,11 @@ and excluded helps users accurately estimate total infrastructure costs.
 | EC2 | On-demand instance hours + root EBS volume (when tags present) | Spot, Reserved, data transfer, additional EBS volumes | ✅ gCO2e (CPU/GPU + root EBS) |
 | EBS | Storage GB-month | IOPS, throughput, snapshots | ✅ gCO2e (SSD/HDD) |
 | EKS | Control plane hours | Worker nodes, add-ons, data transfer | ✅ (guidance only) |
-| ElastiCache | On-demand node hours (Redis/Memcached/Valkey) | Reserved nodes, data transfer, snapshots | ✅ gCO2e |
+| ElastiCache | On-demand node hours (Redis/Memcached/Valkey), Redis extended support fee when `support_type=extended` | Reserved nodes, data transfer, snapshots | ✅ gCO2e |
 | ELB (ALB/NLB) | Fixed hourly + capacity unit charges | Data transfer, SSL/TLS termination, Gateway Load Balancer | N/A |
 | NAT Gateway | Hourly rate + data processing (per GB) | Data transfer OUT to internet, VPC peering transfer | N/A |
 | CloudWatch | Logs ingestion (tiered), storage, custom metrics (tiered) | Dashboards, alarms, contributor insights, cross-account | N/A |
-| RDS | Instance hours + storage (gp2/gp3/io1), Multi-engine | Multi-AZ, read replicas, backups, IOPS | ✅ gCO2e |
+| RDS | Instance hours + storage (gp2/gp3/io1), Multi-engine, extended support fee when `support_type=extended` | Multi-AZ, read replicas, backups, IOPS, Aurora extended support | ✅ gCO2e |
 | S3 | Storage per GB-month by storage class | Requests, data transfer, lifecycle | ✅ gCO2e |
 | Lambda | Requests + compute (GB-seconds), x86_64/arm64 | Provisioned concurrency, Lambda@Edge | ✅ gCO2e |
 | DynamoDB | On-Demand/Provisioned throughput, storage | Global tables, streams, DAX, backups | ✅ gCO2e |
@@ -910,7 +947,8 @@ Gateway Load Balancers return $0 with billing detail `Gateway Load Balancer (GWL
 - `resource_type`: "elasticache", "aws:elasticache/cluster:Cluster"
 - `sku`: Node type (e.g., "cache.t3.micro", "cache.m5.large"). Optional. `nodeType` or `node_type` fills an empty SKU. An empty SKU with no node type returns InvalidArgument `ElastiCache node type not specified: use 'sku' field or 'instanceType' tag`.
 - **Inputs:** `engine` (redis/memcached/valkey, defaults to redis). Node count is `num_nodes`, `numCacheNodes`, or `num_cache_nodes` (default 1). An attribute wins over a disagreeing tag.
-- `cost_per_month`: hourly_rate × num_nodes × 730
+- `cost_per_month`: hourly_rate × num_nodes × 730, plus the Redis extended
+  support fee when `support_type=extended` (see "Extended support" above)
 - **Excluded:** Reserved nodes, data transfer, snapshots
 
 ### DynamoDB Tables
@@ -1201,6 +1239,8 @@ generate-embeds` with "updates to go.mod needed" otherwise.
 - N/A (in-memory child process registry only) (036-multi-region-router, 001-correctness-fixes)
 - Go 1.27+ + finfocus-spec v0.7.10 (pluginsdk, pbc, pbcconnect), (001-asg-estimator)
 - N/A (in-memory pricing data via `//go:embed`) (001-asg-estimator)
+- Go 1.27+ + finfocus-spec v0.7.13 (`pluginsdk`, `pbc`), zerolog (001-extended-support-pricing)
+- N/A (in-memory indexes built from `//go:embed` price lists) (001-extended-support-pricing)
 
 - Go 1.25+ + gRPC (finfocus-spec/sdk/go/pluginsdk), zerolog (001-cache-service-type)
 - N/A (pure in-memory optimization, no persistence) (001-cache-service-type)

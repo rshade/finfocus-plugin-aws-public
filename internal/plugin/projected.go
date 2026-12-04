@@ -213,6 +213,35 @@ var engineNormalization = map[string]string{
 	"sql-server":        awsEngineSQLServer,
 }
 
+// rdsEngine is the engine an RDS request is priced as.
+type rdsEngine struct {
+	// priceList is the Price List databaseEngine name used as the index key,
+	// for example "PostgreSQL".
+	priceList string
+	// input is the lowercased engine input, empty when none was sent.
+	input string
+	// defaulted is true when the input was absent or not recognized, so MySQL
+	// is priced instead.
+	defaulted bool
+}
+
+// resolveRDSEngine maps the engine input to the Price List engine name.
+// GetProjectedCost and GetPricingSpec both use it, so they look up the same
+// index key. An absent or unrecognized engine is priced as MySQL.
+func resolveRDSEngine(tags map[string]string) rdsEngine {
+	input := strings.ToLower(tags["engine"])
+	if name, ok := engineNormalization[input]; ok {
+		return rdsEngine{priceList: name, input: input, defaulted: false}
+	}
+	return rdsEngine{priceList: awsEngineMySQL, input: input, defaulted: true}
+}
+
+// unsupported reports whether an engine was sent that the plugin does not
+// price, as opposed to no engine at all.
+func (e rdsEngine) unsupported() bool {
+	return e.defaulted && e.input != ""
+}
+
 // validRDSStorageTypes contains the supported RDS storage volume types.
 var validRDSStorageTypes = map[string]bool{
 	volumeTypeGP2: true,
@@ -1175,25 +1204,16 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		instanceType = extractAWSSKU(pricingTags(resource))
 	}
 
-	// Extract engine from tags, default to MySQL
-	engine := defaultRDSEngine
-	engineDefaulted := true
-	if pricingTags(resource) != nil {
-		if engineTag, ok := pricingTags(resource)["engine"]; ok && engineTag != "" {
-			engine = strings.ToLower(engineTag)
-			engineDefaulted = false
-		}
-	}
-
-	// Normalize engine name for AWS pricing lookup
-	normalizedEngine, engineKnown := engineNormalization[engine]
-	if !engineKnown {
-		// Unknown engine - default to MySQL with note
-		normalizedEngine = awsEngineMySQL
-		engineDefaulted = true
-	}
-
 	tags := pricingTags(resource)
+	engine := resolveRDSEngine(tags)
+	normalizedEngine := engine.priceList
+	engineDefaulted := engine.defaulted
+
+	support, err := parseExtendedSupportRequest(tags)
+	if err != nil {
+		return nil, p.newErrorWithID(traceID, codes.InvalidArgument, err.Error(),
+			pbc.ErrorCode_ERROR_CODE_INVALID_RESOURCE)
+	}
 
 	storageType := strings.ToLower(firstTag(tags, rdsTagStorageType, rdsTagStorageTypeLegacy))
 	storageDefaulted := false
@@ -1252,6 +1272,24 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	storageCostPerMonth := storageRate * float64(storageSizeGB)
 	totalCostPerMonth := instanceCostPerMonth + storageCostPerMonth
 
+	engineVersion := tags[tagEngineVersion]
+	fee := p.rdsExtendedSupportFee(support, engine, instanceType, engineVersion)
+	p.logSkippedFee(traceID, skippedFeeLog{
+		service:      serviceRDS,
+		engine:       engine.input,
+		pricedEngine: normalizedEngine,
+		version:      engineVersion,
+	}, fee)
+	var breakdown map[string]float64
+	if fee.priced() {
+		breakdown = map[string]float64{
+			breakdownCompute:         instanceCostPerMonth,
+			breakdownStorage:         storageCostPerMonth,
+			breakdownExtendedSupport: fee.monthly,
+		}
+		totalCostPerMonth += fee.monthly
+	}
+
 	// Build billing detail message
 	var billingDetail string
 	defaultNotes := []string{}
@@ -1272,6 +1310,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		billingDetail = fmt.Sprintf("RDS %s %s, 730 hrs/month + %dGB %s storage",
 			instanceType, normalizedEngine, storageSizeGB, storageType)
 	}
+	billingDetail = fee.billingDetail(billingDetail)
 
 	// Track defaults for metadata enrichment
 	var dt DefaultsTracker
@@ -1284,6 +1323,9 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	if sizeDefaulted {
 		dt.Add("storage_size", defaultRDSSizeStr, KindConfig)
 	}
+	if fee.priced() && support.yearDefaulted {
+		dt.Add(tagExtendedSupportYear, string(pricing.ExtendedSupportYears1To2), KindConfig)
+	}
 
 	resp := &pbc.GetProjectedCostResponse{
 		CostPerMonth:  totalCostPerMonth,
@@ -1291,6 +1333,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		Currency:      currencyUSD,
 		BillingDetail: billingDetail,
 		Metadata:      dt.Metadata(),
+		CostBreakdown: breakdown,
 	}
 
 	// Carbon estimation for RDS instance (compute + storage)
@@ -2186,6 +2229,12 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 		}
 	}
 
+	support, supportErr := parseExtendedSupportRequest(pricingTags(resource))
+	if supportErr != nil {
+		return nil, p.newErrorWithID(traceID, codes.InvalidArgument, supportErr.Error(),
+			pbc.ErrorCode_ERROR_CODE_INVALID_RESOURCE)
+	}
+
 	// Extract number of nodes (default: 1)
 	numNodes := 1
 	nodesDefaulted := true
@@ -2225,7 +2274,24 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 	}
 
 	// Calculate monthly cost: hourly_rate × num_nodes × hours_per_month
-	monthlyCost := hourlyRate * float64(numNodes) * carbon.HoursPerMonth
+	computeCost := hourlyRate * float64(numNodes) * carbon.HoursPerMonth
+	monthlyCost := computeCost
+
+	fee := p.elastiCacheExtendedSupportFee(support, nodeType, engine, numNodes)
+	p.logSkippedFee(traceID, skippedFeeLog{
+		service:      serviceElastiCache,
+		engine:       engine,
+		pricedEngine: displayCacheEngine(engine),
+		version:      "",
+	}, fee)
+	var breakdown map[string]float64
+	if fee.priced() {
+		breakdown = map[string]float64{
+			breakdownCompute:         computeCost,
+			breakdownExtendedSupport: fee.monthly,
+		}
+		monthlyCost += fee.monthly
+	}
 
 	// Build billing detail
 	var billingDetail string
@@ -2234,6 +2300,7 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 	} else {
 		billingDetail = fmt.Sprintf("ElastiCache %s (%s), %d nodes, 730 hrs/month", nodeType, engine, numNodes)
 	}
+	billingDetail = fee.billingDetail(billingDetail)
 
 	p.logger.Debug().
 		Str("node_type", nodeType).
@@ -2251,6 +2318,9 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 	if nodesDefaulted {
 		dt.Add("num_nodes", "1", KindConfig)
 	}
+	if fee.priced() && support.yearDefaulted {
+		dt.Add(tagExtendedSupportYear, string(pricing.ExtendedSupportYears1To2), KindConfig)
+	}
 
 	resp := &pbc.GetProjectedCostResponse{
 		CostPerMonth:  monthlyCost,
@@ -2258,6 +2328,7 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 		Currency:      currencyUSD,
 		BillingDetail: billingDetail,
 		Metadata:      dt.Metadata(),
+		CostBreakdown: breakdown,
 	}
 
 	// Carbon estimation for ElastiCache cluster

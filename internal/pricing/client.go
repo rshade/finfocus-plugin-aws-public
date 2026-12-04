@@ -171,6 +171,22 @@ type PricingClient interface {
 	// Returns (price, true) if found, (0, false) if not found.
 	ElastiCacheOnDemandPricePerHour(instanceType, engine string) (float64, bool)
 
+	// RDSInstanceVCPU returns the vCPU count of the Price List row behind the
+	// RDSOnDemandPricePerHour rate for instanceType and engine.
+	// Returns (count, true) if found, (0, false) if not found.
+	RDSInstanceVCPU(instanceType, engine string) (int, bool)
+
+	// RDSExtendedSupportRate returns the RDS extended support fee per vCPU-hour
+	// for an engine (Price List name, e.g. "PostgreSQL"), an engine version
+	// matched to a published major version, and a pricing year.
+	// Returns (rate, true) if found, (RDSExtendedSupportRate{}, false) otherwise.
+	RDSExtendedSupportRate(engine, engineVersion string, year ExtendedSupportYear) (RDSExtendedSupportRate, bool)
+
+	// ElastiCacheExtendedSupportPricePerHour returns the extended support fee per
+	// node hour for a node type, engine (case-insensitive), and pricing year.
+	// Returns (price, true) if found, (0, false) if not found.
+	ElastiCacheExtendedSupportPricePerHour(nodeType, engine string, year ExtendedSupportYear) (float64, bool)
+
 	// FargateOnDemandRates returns the on-demand Linux Fargate vCPU-hour and
 	// GiB-hour rates. Shared by EKS Fargate pods and ECS Fargate tasks.
 	// architecture: "x86_64" (or empty) or "arm64".
@@ -225,6 +241,9 @@ type Client struct {
 	rdsInstanceIndex map[string]rdsInstancePrice
 	rdsStorageIndex  map[string]rdsStoragePrice
 
+	// RDS extended support fee per vCPU-hour (key: "engine/majorVersion/year")
+	rdsExtendedSupportIndex map[string]float64
+
 	// EKS pricing (single cluster rate)
 	eksPricing *eksPrice
 
@@ -253,6 +272,9 @@ type Client struct {
 
 	// ElastiCache pricing index (key: "instanceType:engine", e.g., "cache.m5.large:Redis")
 	elasticacheIndex map[string]elasticacheInstancePrice
+
+	// ElastiCache extended support fee per node hour (key: "instanceType:engine:year")
+	elasticacheExtendedSupportIndex map[string]float64
 
 	// Fargate on-demand rates by architecture ("x86_64", "arm64")
 	fargateRates map[string]FargateRates
@@ -311,6 +333,8 @@ func (c *Client) init() error { //nolint:gocognit,gocyclo,cyclop,funlen // one p
 		c.rdsInstanceIndex = make(map[string]rdsInstancePrice, 5000)         // instance×engine combos
 		c.rdsStorageIndex = make(map[string]rdsStoragePrice, 100)            // storage types
 		c.elasticacheIndex = make(map[string]elasticacheInstancePrice, 1000) // node×engine combos
+		c.rdsExtendedSupportIndex = make(map[string]float64, 32)             // engine×major×year
+		c.elasticacheExtendedSupportIndex = make(map[string]float64, 200)    // node×engine×year
 		c.fargateRates = make(map[string]FargateRates, 2)                    // x86_64 and arm64
 
 		// Parse each service file in parallel for faster initialization.
@@ -963,11 +987,21 @@ func (c *Client) parseRDSPricing(data []byte) (string, error) { //nolint:gocogni
 				prev, seen := instanceChoices[key]
 				if !seen || rank < prev.rank || (rank == prev.rank && rate < prev.price.HourlyRate) {
 					instanceChoices[key] = instanceChoice{
-						price: rdsInstancePrice{Unit: unit, HourlyRate: rate, Currency: currencyUSD},
-						rank:  rank,
+						price: rdsInstancePrice{
+							Unit:       unit,
+							HourlyRate: rate,
+							Currency:   currencyUSD,
+							VCPU:       positiveInt(attrs["vcpu"]),
+						},
+						rank: rank,
 					}
 				}
 			}
+		}
+
+		// RDS extended support fees carry no productFamily.
+		if prod.ProductFamily == "" {
+			c.indexRDSExtendedSupport(&pricing, sku, attrs)
 		}
 
 		// RDS Database Storage. Only Single-AZ storage is indexed, matching the
@@ -1529,29 +1563,39 @@ func (c *Client) parseElastiCachePricing(data []byte) (string, error) {
 			region = attrs["regionCode"]
 		}
 
-		// Cache Instances. Only standard in-region nodes are indexed; extended
-		// support, sync-durability and Outposts SKUs share the key.
-		if prod.ProductFamily == "Cache Instance" && attrs["locationType"] == locationTypeAWSRegion &&
-			isStandardCacheNodeUsage(attrs["usagetype"]) {
-			instanceType := attrs["instanceType"]
-			engine := attrs["cacheEngine"]
-
-			if instanceType != "" && engine != "" {
-				rate, unit, found := getOnDemandPrice(&pricing, sku)
-				// AWS returns unit as "Hrs" for hourly pricing.
-				if found && isHourlyUnit(unit) && rate > 0 {
-					// Index key: "instanceType:engine" (e.g., "cache.m5.large:Redis")
-					key := fmt.Sprintf("%s:%s", instanceType, engine)
-					c.elasticacheIndex[key] = elasticacheInstancePrice{
-						Unit:       unit,
-						HourlyRate: rate,
-						Currency:   currencyUSD,
-					}
-				}
-			}
+		if prod.ProductFamily != "Cache Instance" || attrs["locationType"] != locationTypeAWSRegion {
+			continue
+		}
+		// Standard nodes and extended support node fees go to separate
+		// indexes; sync-durability and Outposts SKUs share the node key and
+		// are skipped.
+		switch usage := attrs["usagetype"]; {
+		case isExtendedSupportCacheNodeUsage(usage):
+			c.indexElastiCacheExtendedSupport(&pricing, sku, attrs)
+		case isStandardCacheNodeUsage(usage):
+			c.indexElastiCacheNode(&pricing, sku, attrs)
 		}
 	}
 	return region, nil
+}
+
+// indexElastiCacheNode adds one standard in-region cache node to the node
+// index under "instanceType:engine" (e.g., "cache.m5.large:Redis").
+func (c *Client) indexElastiCacheNode(pricing *awsPricing, sku string, attrs map[string]string) {
+	instanceType, engine := attrs["instanceType"], attrs["cacheEngine"]
+	if instanceType == "" || engine == "" {
+		return
+	}
+	rate, unit, found := getOnDemandPrice(pricing, sku)
+	// AWS returns unit as "Hrs" for hourly pricing.
+	if !found || !isHourlyUnit(unit) || rate <= 0 {
+		return
+	}
+	c.elasticacheIndex[fmt.Sprintf("%s:%s", instanceType, engine)] = elasticacheInstancePrice{
+		Unit:       unit,
+		HourlyRate: rate,
+		Currency:   currencyUSD,
+	}
 }
 
 // EFS usage types after the optional region prefix (for example "USE1-") is removed.
@@ -2352,11 +2396,6 @@ func (c *Client) ElastiCacheOnDemandPricePerHour(instanceType, engine string) (f
 	return price.HourlyRate, true
 }
 
-// isStandardCacheNodeUsage reports whether an ElastiCache usagetype is a
-// standard on-demand node: "NodeUsage:<type>" in us-east-1, or
-// "<REGION>-NodeUsage:<type>" elsewhere (e.g. "USW2-NodeUsage:cache.t3.micro").
-// Variants insert a qualifier before "NodeUsage" ("USE1-ExtendedSupportYr3-",
-// "USE1-SyncDurability-", "USW2-Outpost-") and are rejected.
 // isStandardEBSStorage reports whether an EBS Storage product carries the
 // list rate for a Single-AZ volume in the region. AWS also publishes Multi-AZ
 // gp3 and io2 storage (ebsAzConfiguration "multi-az-1", billed at 2x) and
@@ -2372,6 +2411,11 @@ func isStandardEBSStorage(attrs map[string]string) bool {
 	return !strings.Contains(attrs["usagetype"], ".tier")
 }
 
+// isStandardCacheNodeUsage reports whether an ElastiCache usagetype is a
+// standard on-demand node: "NodeUsage:<type>" in us-east-1, or
+// "<REGION>-NodeUsage:<type>" elsewhere (e.g. "USW2-NodeUsage:cache.t3.micro").
+// Variants insert a qualifier before "NodeUsage" ("USE1-ExtendedSupportYr3-",
+// "USE1-SyncDurability-", "USW2-Outpost-") and are rejected.
 func isStandardCacheNodeUsage(usageType string) bool {
 	prefix, _, found := strings.Cut(usageType, ":")
 	if !found {
