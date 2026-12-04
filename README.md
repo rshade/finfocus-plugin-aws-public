@@ -158,6 +158,34 @@ Each region has its own binary to minimize size and ensure accurate pricing:
 - Load balancer type auto-detected from SKU (contains "alb"/"nlb") or defaults to ALB
 - Tag requirements: `lcu_per_hour` (ALB) or `nlcu_per_hour` (NLB), or generic `capacity_units`
 
+**RDS and ElastiCache extended support:**
+
+AWS charges an extended support fee for engine major versions past their
+standard support date. The plugin adds the fee only when the resource says it
+is on extended support. It never infers that from the engine version.
+
+- Inputs, from attributes or tags:
+  - `support_type` (`supportType`): `extended` adds the fee. Any other value,
+    or no value, leaves the estimate unchanged.
+  - `extended_support_year` (`extendedSupportYear`): `1-2` (the default, also
+    `1` or `2`) or `3`. Any other value with `support_type=extended` returns
+    `InvalidArgument`.
+  - `engine_version` (`engineVersion`): RDS only, for example `11.22` or
+    `8.0.35`. It is matched to the published major version (`11`, `8.0`).
+- RDS: `rate_per_vcpu_hour × vcpu × 730`. The vCPU count comes from the same
+  Price List row as the instance rate. With no engine input, MySQL is used, as
+  for the instance rate. Aurora and Multi-AZ are not priced.
+- ElastiCache: `rate_per_node_hour × nodes × 730`. AWS publishes the fee for
+  Redis OSS only.
+- A priced fee fills `cost_breakdown` (`compute`, `storage` for RDS, and
+  `extended_support`), and `cost_per_month` is their sum. `unit_price` stays
+  the instance or node hourly rate.
+- When the fee is requested but cannot be priced (no engine version, an
+  unsupported engine, or no published rate), the estimate stays as it was and
+  `billing_detail` ends with `(extended support not priced: <reason>)`.
+- `GetActualCost` includes the fee, pro-rated by runtime. `GetPricingSpec` for
+  RDS lists it as an assumption.
+
 ### Carbon Estimation
 
 AWS resources include carbon footprint estimation using the
@@ -436,9 +464,9 @@ message ResourceDescriptor {
 
 Accepted names, by service:
 
-- RDS: `storageType`, `allocatedStorage`, `multiAz`
+- RDS: `storageType`, `allocatedStorage`, `multiAz`, `engineVersion`, `supportType`, `extendedSupportYear`
 - DynamoDB: `billingMode`, `readCapacity`, `writeCapacity`
-- ElastiCache: `nodeType`, `numCacheNodes`
+- ElastiCache: `nodeType`, `numCacheNodes`, `supportType`, `extendedSupportYear`
 - Lambda: `memorySize`, `architectures`
 - EKS: `upgradePolicy`
 - Load balancing: `loadBalancerType`

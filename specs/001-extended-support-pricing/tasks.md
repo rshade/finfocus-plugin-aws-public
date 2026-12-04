@@ -24,7 +24,7 @@ contracts/extended-support-rpc.md, quickstart.md
 - [x] T001 Copy `internal/carbon/data/*.csv` and the us-east-1 price lists
   (`internal/pricing/data/*_us-east-1.json`) into the worktree. Done during
   planning; both are gitignored.
-- [ ] T002 [BUILD] Record the baseline on unchanged code:
+- [x] T002 [BUILD] Record the baseline on unchanged code:
   `go build ./...` and
   `go test ./internal/pricing/... ./internal/plugin/...` (fallback embed).
   Note any failure that exists before this feature; do not fix it here.
@@ -36,7 +36,7 @@ contracts/extended-support-rpc.md, quickstart.md
 **Purpose**: Pin today's behavior, reproduce the pricing-spec defect, and add
 the pricing indexes every story needs. No story work starts before T014.
 
-- [ ] T003 Write golden snapshot tests in
+- [x] T003 Write golden snapshot tests in
   `internal/plugin/extended_support_golden_test.go` with the
   `mockPricingClient`. One table, `proto.Equal` on the whole
   `GetProjectedCostResponse` (`cost_per_month`, `unit_price`,
@@ -51,16 +51,16 @@ the pricing indexes every story needs. No story work starts before T014.
   The `postgres` + `engine_version` case without `support_type` also covers
   FR-014: a version with a published fee adds nothing unless the user
   states the phase.
-- [ ] T004 Write `TestGetPricingSpec_RDS_UsesPriceListEngine` in
+- [x] T004 Write `TestGetPricingSpec_RDS_UsesPriceListEngine` in
   `internal/plugin/pricingspec_test.go`: seed the mock with
   `db.t3.medium/PostgreSQL` only (the key the real client uses), request
   engine `postgres`, expect that rate. It must fail on unchanged code
   (research R9).
-- [ ] T005 [BUILD] Run T003 and T004 on unchanged code. T003 must pass and
+- [x] T005 [BUILD] Run T003 and T004 on unchanged code. T003 must pass and
   T004 must fail; record the T004 failure output for the fix commit. Commit
   T003 alone (`test(plugin): pin untagged RDS and ElastiCache responses`).
   Do not commit T004 while it fails.
-- [ ] T006 Extract `resolveRDSEngine(tags)` from `estimateRDS` in
+- [x] T006 Extract `resolveRDSEngine(tags)` from `estimateRDS` in
   `internal/plugin/projected.go` (returns the price-list engine, whether it
   was defaulted, and whether it was recognized) without changing
   `estimateRDS` output, and use it in `rdsPricingSpec` in
@@ -68,15 +68,15 @@ the pricing indexes every story needs. No story work starts before T014.
   `internal/plugin/pricingspec_test.go` to seed `db.t3.medium/MySQL`, the key
   the real client uses; the old `mysql` key matched the defect, not the
   price list.
-- [ ] T007 [BUILD] `go test ./internal/plugin/...`: T003, T004, and
+- [x] T007 [BUILD] `go test ./internal/plugin/...`: T003, T004, and
   `TestGetPricingSpec_RDS` pass. Commit T004 with T006
   (`fix(plugin): resolve the RDS engine in GetPricingSpec like GetProjectedCost`),
   quoting the T005 failure in the body.
-- [ ] T008 [P] Add `VCPU int` to `rdsInstancePrice`, the
+- [x] T008 [P] Add `VCPU int` to `rdsInstancePrice`, the
   `ExtendedSupportYear` type with `ExtendedSupportYears1To2` and
   `ExtendedSupportYear3`, and `RDSExtendedSupportRate` in
   `internal/pricing/types.go`.
-- [ ] T009 [P] Write failing parser and lookup tests in
+- [x] T009 [P] Write failing parser and lookup tests in
   `internal/pricing/extended_support_test.go`, built with the
   `buildPriceList` fixture helpers from `parser_determinism_test.go`:
   - RDS rows with no `productFamily` are indexed by attributes, with and
@@ -94,35 +94,35 @@ the pricing indexes every story needs. No story work starts before T014.
     `UGW1-ExtendedSupportYr3-NodeUsage:...`) are indexed by node type,
     engine, and year; `redis` resolves to `Redis`; Valkey finds nothing;
     `TestParseElastiCachePricing_IgnoresNodeVariants` still holds.
-- [ ] T010 Allocate `rdsExtendedSupportIndex` and
+- [x] T010 Allocate `rdsExtendedSupportIndex` and
   `elasticacheExtendedSupportIndex` in `newParserTestClient` in
   `internal/pricing/parser_determinism_test.go`.
-- [ ] T011 Implement `internal/pricing/extended_support.go`: year mapping for
+- [x] T011 Implement `internal/pricing/extended_support.go`: year mapping for
   both price-list spellings, `isExtendedSupportCacheNodeUsage`,
   `indexRDSExtendedSupport`, `indexElastiCacheExtendedSupport`, and the
   lookups `RDSInstanceVCPU`, `RDSExtendedSupportRate`,
   `ElastiCacheExtendedSupportPricePerHour` (each calls `c.init()` and keeps
   the slow-lookup warning pattern).
-- [ ] T012 Wire it into `internal/pricing/client.go`: the two index fields on
+- [x] T012 Wire it into `internal/pricing/client.go`: the two index fields on
   `Client`, their allocation in `init()`, the vCPU on the chosen RDS instance
   row in `parseRDSPricing`, the extended-support branch in
   `parseRDSPricing` (empty `productFamily`) and in
   `parseElastiCachePricing`, and the three methods on `PricingClient`. Do not
   change `isStandardCacheNodeUsage`, `rdsInstanceVariantRank`, or the RDS
   instance key.
-- [ ] T013 Add the three methods to `mockPricingClient` in
+- [x] T013 Add the three methods to `mockPricingClient` in
   `internal/plugin/plugin_test.go` (maps keyed like the real indexes, plus
   call counters) and to `mockPricingClientActual` in
   `internal/plugin/actual_test.go`.
-- [ ] T014 [BUILD] `go build ./...`, `go vet ./internal/...`,
+- [x] T014 [BUILD] `go build ./...`, `go vet ./internal/...`,
   `go test ./internal/pricing/... ./internal/plugin/...`. T009 passes; T003
   and T004 still pass.
-- [ ] T015 Write the region-data test
+- [x] T015 Write the region-data test
   `internal/pricing/extended_support_embed_test.go` with the same build tags
   as `fargate_embed_test.go`: after `NewClient`, the RDS index has at least
   one `MySQL` and one `PostgreSQL` key for each year, and the ElastiCache
   index has at least one `Redis` key for each year. No fixed prices or counts.
-- [ ] T016 [BUILD] `go test -tags=region_use1 -run 'TestEmbeddedData_' ./internal/pricing/...`
+- [x] T016 [BUILD] `go test -tags=region_use1 -run 'TestEmbeddedData_' ./internal/pricing/...`
   (heavy: embeds the 210 MB EC2 file). Commit T008 to T016
   (`feat(pricing): index RDS and ElastiCache extended support rates`).
 
@@ -138,27 +138,27 @@ breakdown.
 **Independent Test**: db.m5.large PostgreSQL 11 with 100 GB gp2 gives
 287.44 (Year 1-2) and 433.44 (Year 3) with the breakdown from the spec.
 
-- [ ] T017 [US1] Write failing tests in
+- [x] T017 [US1] Write failing tests in
   `internal/plugin/extended_support_test.go` (mock rates equal to the
   us-east-1 values in research R2/R3): spec US1 scenarios 1, 2, 4; inputs on
   `attributes` (`engineVersion`, `supportType: Extended`,
   `extendedSupportYear: "3"`); `support_type` in upper case. Each case also
   asserts `unit_price` is the instance hourly rate (FR-009). Every response
   with a breakdown goes through `pluginsdk.ValidateGetProjectedCostResponse`.
-- [ ] T018 [P] [US1] Add RDS alias pairs `supportType`,
+- [x] T018 [P] [US1] Add RDS alias pairs `supportType`,
   `extendedSupportYear`, `engineVersion` in
   `internal/plugin/attr_aliases.go`.
-- [ ] T019 [US1] Create `internal/plugin/extended_support.go`:
+- [x] T019 [US1] Create `internal/plugin/extended_support.go`:
   constants (`support_type` value, tag names, breakdown keys
   `compute`/`storage`/`extended_support`), `parseExtendedSupportRequest`,
   `rdsExtendedSupportFee`, and the billing-detail fragment
   (`extended support year 1-2, 2 vCPU x $0.1000/vCPU-hr`).
-- [ ] T020 [US1] In `estimateRDS` (`internal/plugin/projected.go`), using
+- [x] T020 [US1] In `estimateRDS` (`internal/plugin/projected.go`), using
   `resolveRDSEngine` from T006, add the fee: compute `compute` and `storage`,
   add the fee when priced, set `cost_per_month` to the sum, set
   `CostBreakdown`, append the fragment, and record
   `extended_support_year=1-2` when defaulted.
-- [ ] T021 [BUILD] [US1] `go test ./internal/plugin/...`: T017 and T003 pass.
+- [x] T021 [BUILD] [US1] `go test ./internal/plugin/...`: T017 and T003 pass.
   Commit (`feat(plugin): price RDS extended support from support_type`).
 
 **Checkpoint**: MVP. RDS works end to end on GetProjectedCost.
@@ -172,17 +172,17 @@ breakdown.
 **Independent Test**: 2 x cache.r6g.large Redis gives 541.66 (Year 1-2) and
 782.56 (Year 3).
 
-- [ ] T022 [US2] Add failing ElastiCache tests to
+- [x] T022 [US2] Add failing ElastiCache tests to
   `internal/plugin/extended_support_test.go`: spec US2 scenarios 1 to 3,
   `numCacheNodes` on attributes, `supportType` alias, validator on every
   breakdown.
-- [ ] T023 [P] [US2] Add ElastiCache alias pairs `supportType`,
+- [x] T023 [P] [US2] Add ElastiCache alias pairs `supportType`,
   `extendedSupportYear` in `internal/plugin/attr_aliases.go`.
-- [ ] T024 [US2] Add `elastiCacheExtendedSupportFee` to
+- [x] T024 [US2] Add `elastiCacheExtendedSupportFee` to
   `internal/plugin/extended_support.go` and call it from
   `estimateElastiCache` in `internal/plugin/projected.go` (same
   sum-of-components rule; breakdown `compute`, `extended_support`).
-- [ ] T025 [BUILD] [US2] `go test ./internal/plugin/...`. Commit
+- [x] T025 [BUILD] [US2] `go test ./internal/plugin/...`. Commit
   (`feat(plugin): price ElastiCache extended support from support_type`).
 
 ---
@@ -195,7 +195,7 @@ bad year.
 **Independent Test**: `support_type=extended` with no `engine_version` returns
 the untagged cost, no breakdown, and the documented suffix.
 
-- [ ] T026 [US3] Add failing tests to
+- [x] T026 [US3] Add failing tests to
   `internal/plugin/extended_support_test.go`, one table per service, using
   the suffixes in `contracts/extended-support-rpc.md`: no `engine_version`;
   engine `aurora-postgresql`; MariaDB with a version; MySQL `8.4.3`; vCPU
@@ -205,11 +205,11 @@ the untagged cost, no breakdown, and the documented suffix.
   `support_type=extended` return `InvalidArgument` with
   `ERROR_CODE_INVALID_RESOURCE` for both services. An empty
   `extended_support_year` counts as absent and gets the `1-2` default.
-- [ ] T027 [US3] Implement the skip reasons and the warn log (engine,
+- [x] T027 [US3] Implement the skip reasons and the warn log (engine,
   version, year, reason; never attributes) in
   `internal/plugin/extended_support.go`, and the `InvalidArgument` path in
   `parseExtendedSupportRequest`, returned by both estimators.
-- [ ] T028 [BUILD] [US3] `go test ./internal/plugin/...`. Commit with US1 or
+- [x] T028 [BUILD] [US3] `go test ./internal/plugin/...`. Commit with US1 or
   separately (`feat(plugin): explain unpriced extended support`).
 
 ---
@@ -223,17 +223,17 @@ fee. (The GetPricingSpec engine fix already landed in T006.)
 half of the projected month; GetPricingSpec for tagged RDS lists the fee
 assumption with `rate_per_unit` unchanged.
 
-- [ ] T029 [P] [US4] Add tests to `internal/plugin/extended_support_test.go`:
+- [x] T029 [P] [US4] Add tests to `internal/plugin/extended_support_test.go`:
   GetActualCost for tagged RDS and ElastiCache equals
   `cost_per_month x hours / 730`; GetPricingSpec for tagged RDS keeps
   `rate_per_unit` equal to `unit_price` and lists the fee assumption, and the
   "not priced" assumption when the version is missing; EstimateCost for
   `aws:rds/instance:Instance` with `supportType=extended` still returns $0.
-- [ ] T030 [US4] Add the fee assumption (or the "not priced" assumption) to
+- [x] T030 [US4] Add the fee assumption (or the "not priced" assumption) to
   `rdsPricingSpec` in `internal/plugin/pricingspec.go`, through the helpers
   in `internal/plugin/extended_support.go`. `rate_per_unit` stays the
   instance hourly rate.
-- [ ] T031 [BUILD] [US4] `go test ./internal/plugin/...`: T029 and all
+- [x] T031 [BUILD] [US4] `go test ./internal/plugin/...`: T029 and all
   earlier tests pass. Commit
   (`feat(plugin): state extended support in the RDS pricing spec`).
 
@@ -241,32 +241,32 @@ assumption with `rate_per_unit` unchanged.
 
 ## Phase 7: Polish and cross-cutting
 
-- [ ] T032 [P] README.md: list `support_type`, `extended_support_year`,
+- [x] T032 [P] README.md: list `support_type`, `extended_support_year`,
   `engine_version` and their aliases under "Accepted names" for RDS and
   ElastiCache, add an extended-support paragraph to "Cost Estimation"
   (formula, defaults, not-priced note, no phase inference, Aurora and
   Multi-AZ excluded), and mention `cost_breakdown`.
-- [ ] T033 [P] CLAUDE.md: update "RDS Instances", "ElastiCache Clusters",
+- [x] T033 [P] CLAUDE.md: update "RDS Instances", "ElastiCache Clusters",
   "Pricing inputs", and the "Cost Estimation Scope" table; note that
   `cost_breakdown` is filled only when a fee is added and must sum to
   `cost_per_month`.
-- [ ] T034 [P] ROADMAP.md: add #510 under "Completed Milestones" / 2026-Q4
+- [x] T034 [P] ROADMAP.md: add #510 under "Completed Milestones" / 2026-Q4
   in the existing line format. Do not touch TASKS.md.
-- [ ] T035 [P] `internal/pricing/client.go`: move the orphaned
+- [x] T035 [P] `internal/pricing/client.go`: move the orphaned
   `isStandardCacheNodeUsage` doc comment (now above
   `isStandardEBSStorage`) back onto its function. Doc-only.
-- [ ] T036 Run `mise exec -- markdownlint-cli2` on every changed Markdown file
+- [x] T036 Run `mise exec -- markdownlint-cli2` on every changed Markdown file
   and `make lint-prose`; fix findings.
-- [ ] T037 [BUILD] `make lint` (over 5 minutes; includes verify-embeds) and
+- [x] T037 [BUILD] `make lint` (over 5 minutes; includes verify-embeds) and
   `make test`.
-- [ ] T038 [BUILD] `go test -tags=region_use1 ./internal/pricing/...` and
+- [x] T038 [BUILD] `go test -tags=region_use1 ./internal/pricing/...` and
   `make build-default-region`; optionally run the quickstart grpcurl request
   against the built binary.
-- [ ] T039 Commit docs (`docs: document RDS and ElastiCache extended support`),
+- [x] T039 Commit docs (`docs: document RDS and ElastiCache extended support`),
   with `Closes #510` in the body of the last commit. Validate each message
   with `git log -1 --format=%B | npx --no-install commitlint`. No
   `--no-gpg-sign`, no Co-Authored-By, no session links.
-- [ ] T040 Report, do not fix: RDS recommendations pass a lowercase engine to
+- [x] T040 Report, do not fix: RDS recommendations pass a lowercase engine to
   `RDSOnDemandPricePerHour` (`internal/plugin/recommendations.go`
   `generateRDSRecommendations`; mock key `db.t2.medium/mysql` in
   `recommendations_test.go`). Reproduce with a test against the real client
