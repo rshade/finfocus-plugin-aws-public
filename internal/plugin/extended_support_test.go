@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -94,12 +95,8 @@ func TestRDSExtendedSupport_Priced(t *testing.T) {
 	base := map[string]string{"engine": "postgres", "allocatedStorage": "100", "storageType": "gp2"}
 	with := func(extra map[string]string) map[string]string {
 		tags := make(map[string]string, len(base)+len(extra))
-		for k, v := range base {
-			tags[k] = v
-		}
-		for k, v := range extra {
-			tags[k] = v
-		}
+		maps.Copy(tags, base)
+		maps.Copy(tags, extra)
 		return tags
 	}
 
@@ -232,9 +229,7 @@ func TestRDSExtendedSupport_NotPriced(t *testing.T) {
 			want := projected(t, plugin, untagged)
 
 			tags := map[string]string{"support_type": "extended"}
-			for k, v := range tc.tags {
-				tags[k] = v
-			}
+			maps.Copy(tags, tc.tags)
 			tagged := goldenRDS(tags, nil)
 			tagged.Sku = tc.sku
 			got := projected(t, plugin, tagged)
@@ -361,7 +356,8 @@ func TestElastiCacheExtendedSupport_NotPriced(t *testing.T) {
 		wantReason string
 	}{
 		{"valkey", "cache.r6g.large", "valkey", "no price published for cache.r6g.large Valkey in year 1-2"},
-		{"node type without a row", "cache.t4g.micro", "redis", "no price published for cache.t4g.micro Redis in year 1-2"},
+		{"node type without a row", "cache.t4g.micro", "redis",
+			"no price published for cache.t4g.micro Redis in year 1-2"},
 	}
 
 	for _, tc := range tests {
@@ -459,7 +455,10 @@ func TestRDSExtendedSupport_PricingSpec(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			resp, err := plugin.GetPricingSpec(t.Context(), &pbc.GetPricingSpecRequest{Resource: goldenRDS(tc.tags, nil)})
+			resp, err := plugin.GetPricingSpec(
+				t.Context(),
+				&pbc.GetPricingSpecRequest{Resource: goldenRDS(tc.tags, nil)},
+			)
 			require.NoError(t, err)
 
 			spec := resp.GetSpec()

@@ -12,9 +12,11 @@ import (
 const (
 	aliasArch        = "arch"
 	aliasSupportType = "support_type"
-	skuOnDemand      = "on-demand"
-	skuProvisioned   = "provisioned"
-	skuGWLB          = "gwlb"
+	// keySupportTypeCamel is the Pulumi spelling of support_type.
+	keySupportTypeCamel = "supportType"
+	skuOnDemand         = "on-demand"
+	skuProvisioned      = "provisioned"
+	skuGWLB             = "gwlb"
 )
 
 // aliasPair is one received key and the canonical key estimators read.
@@ -36,7 +38,7 @@ var serviceAliases = map[string][]aliasPair{
 		{from: "storageType", to: "storage_type"},
 		{from: "allocatedStorage", to: "storage_size"},
 		{from: "multiAz", to: "multi_az"},
-		{from: "supportType", to: aliasSupportType},
+		{from: keySupportTypeCamel, to: aliasSupportType},
 		{from: "extendedSupportYear", to: tagExtendedSupportYear},
 		{from: "engineVersion", to: tagEngineVersion},
 	},
@@ -54,7 +56,7 @@ var serviceAliases = map[string][]aliasPair{
 		{from: "numCacheNodes", to: "num_nodes"},
 		{from: "num_cache_nodes", to: "num_nodes"},
 		{from: "nodeType", to: "node_type"},
-		{from: "supportType", to: aliasSupportType},
+		{from: keySupportTypeCamel, to: aliasSupportType},
 		{from: "extendedSupportYear", to: tagExtendedSupportYear},
 	},
 	serviceLambda: {
@@ -66,7 +68,7 @@ var serviceAliases = map[string][]aliasPair{
 	},
 	serviceEKS: {
 		{from: "upgradePolicy", to: aliasSupportType},
-		{from: "supportType", to: aliasSupportType},
+		{from: keySupportTypeCamel, to: aliasSupportType},
 	},
 	serviceASG: {
 		{from: "mixedInstancesPolicy", to: "mixed_instances_policy"},

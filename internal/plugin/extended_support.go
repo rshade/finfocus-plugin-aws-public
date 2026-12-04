@@ -36,25 +36,26 @@ type extendedSupportRequest struct {
 // so a stray year on a standard-support resource changes nothing. An
 // unrecognized year on a requested fee is an error, never a guess.
 func parseExtendedSupportRequest(tags map[string]string) (extendedSupportRequest, error) {
+	var none extendedSupportRequest
 	if !strings.EqualFold(strings.TrimSpace(tags[aliasSupportType]), supportTypeExtended) {
-		return extendedSupportRequest{}, nil
+		return none, nil
 	}
-	req := extendedSupportRequest{requested: true}
 	raw := tags[tagExtendedSupportYear]
 	switch strings.TrimSpace(raw) {
 	case "":
-		req.year = pricing.ExtendedSupportYears1To2
-		req.yearDefaulted = true
+		return extendedSupportRequest{requested: true, year: pricing.ExtendedSupportYears1To2, yearDefaulted: true}, nil
 	case "1-2", "1", "2":
-		req.year = pricing.ExtendedSupportYears1To2
+		return extendedSupportRequest{
+			requested:     true,
+			year:          pricing.ExtendedSupportYears1To2,
+			yearDefaulted: false,
+		}, nil
 	case "3":
-		req.year = pricing.ExtendedSupportYear3
+		return extendedSupportRequest{requested: true, year: pricing.ExtendedSupportYear3, yearDefaulted: false}, nil
 	default:
-		return extendedSupportRequest{}, fmt.Errorf(
-			"invalid %s %q: use %q or %q", tagExtendedSupportYear, raw,
+		return none, fmt.Errorf("invalid %s %q: use %q or %q", tagExtendedSupportYear, raw,
 			pricing.ExtendedSupportYears1To2, pricing.ExtendedSupportYear3)
 	}
-	return req, nil
 }
 
 // extendedSupportFee is the outcome of pricing the fee for one resource.
@@ -106,7 +107,7 @@ func (f extendedSupportFee) pricingSpecAssumption(unit string) string {
 }
 
 func skippedFee(year pricing.ExtendedSupportYear, reason string) extendedSupportFee {
-	return extendedSupportFee{year: year, skipReason: reason}
+	return extendedSupportFee{monthly: 0, rate: 0, units: 0, year: year, detail: "", skipReason: reason}
 }
 
 // rdsExtendedSupportFee prices the RDS extended support fee: the published
@@ -121,8 +122,9 @@ func (p *AWSPublicPlugin) rdsExtendedSupportFee(
 	engine rdsEngine,
 	instanceType, engineVersion string,
 ) extendedSupportFee {
+	var none extendedSupportFee
 	if !req.requested {
-		return extendedSupportFee{}
+		return none
 	}
 	if engine.unsupported() {
 		return skippedFee(req.year, fmt.Sprintf("engine %s is not supported", engine.input))
@@ -133,7 +135,8 @@ func (p *AWSPublicPlugin) rdsExtendedSupportFee(
 	}
 	rate, found := p.pricing.RDSExtendedSupportRate(engine.priceList, version, req.year)
 	if !found {
-		return skippedFee(req.year, fmt.Sprintf("no price published for %s %s in year %s", engine.priceList, version, req.year))
+		return skippedFee(req.year,
+			fmt.Sprintf("no price published for %s %s in year %s", engine.priceList, version, req.year))
 	}
 	vcpu, found := p.pricing.RDSInstanceVCPU(instanceType, engine.priceList)
 	if !found {
@@ -146,6 +149,7 @@ func (p *AWSPublicPlugin) rdsExtendedSupportFee(
 		year:    req.year,
 		detail: fmt.Sprintf("extended support year %s, %d vCPU x $%.4f/vCPU-hr",
 			req.year, vcpu, rate.PerVCPUHour),
+		skipReason: "",
 	}
 }
 
@@ -169,8 +173,9 @@ func (p *AWSPublicPlugin) elastiCacheExtendedSupportFee(
 	nodeType, engine string,
 	numNodes int,
 ) extendedSupportFee {
+	var none extendedSupportFee
 	if !req.requested {
-		return extendedSupportFee{}
+		return none
 	}
 	rate, found := p.pricing.ElastiCacheExtendedSupportPricePerHour(nodeType, engine, req.year)
 	if !found {
@@ -182,11 +187,12 @@ func (p *AWSPublicPlugin) elastiCacheExtendedSupportFee(
 		nodes = fmt.Sprintf("%d nodes", numNodes)
 	}
 	return extendedSupportFee{
-		monthly: rate * float64(numNodes) * carbon.HoursPerMonth,
-		rate:    rate,
-		units:   numNodes,
-		year:    req.year,
-		detail:  fmt.Sprintf("extended support year %s, %s x $%.4f/node-hr", req.year, nodes, rate),
+		monthly:    rate * float64(numNodes) * carbon.HoursPerMonth,
+		rate:       rate,
+		units:      numNodes,
+		year:       req.year,
+		detail:     fmt.Sprintf("extended support year %s, %s x $%.4f/node-hr", req.year, nodes, rate),
+		skipReason: "",
 	}
 }
 

@@ -231,7 +231,7 @@ type rdsEngine struct {
 func resolveRDSEngine(tags map[string]string) rdsEngine {
 	input := strings.ToLower(tags["engine"])
 	if name, ok := engineNormalization[input]; ok {
-		return rdsEngine{priceList: name, input: input}
+		return rdsEngine{priceList: name, input: input, defaulted: false}
 	}
 	return rdsEngine{priceList: awsEngineMySQL, input: input, defaulted: true}
 }
