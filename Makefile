@@ -156,17 +156,23 @@ build-default-region: ## Build us-east-1 with real AWS pricing (RECOMMENDED)
 	@echo "Building us-east-1 with real pricing..."
 	@$(MAKE) build-region REGION=us-east-1
 
+# Recursive (=) so the script runs only when build-region expands it.
+# An empty tag would compile the fallback pricing embed, so it stops the build.
+REGION_TAG = $(shell bash ./scripts/region-tag.sh $(REGION))
+
 .PHONY: build-region
 build-region: ## Build region-specific binary (usage: make build-region REGION=us-east-1)
+	$(if $(REGION_TAG),,$(error no build tag for region "$(REGION)"))
 	@echo "Building plugin for region $(REGION)..."
-	@go build -ldflags "$(LDFLAGS)" -tags region_$(shell ./scripts/region-tag.sh $(REGION)) -o finfocus-plugin-aws-public-$(REGION) ./cmd/finfocus-plugin-aws-public
+	@go build -ldflags "$(LDFLAGS)" -tags region_$(REGION_TAG) -o finfocus-plugin-aws-public-$(REGION) ./cmd/finfocus-plugin-aws-public
 
 .PHONY: build-all-regions
 build-all-regions: ## Build binaries for all supported regions
 	@echo "Building all $(REGION_COUNT) region binaries..."
 	@for region in $(REGIONS); do \
 		echo "Building $$region..."; \
-		go build -ldflags "$(LDFLAGS)" -tags region_$$(./scripts/region-tag.sh $$region) -o finfocus-plugin-aws-public-$$region ./cmd/finfocus-plugin-aws-public || exit 1; \
+		tag=$$(bash ./scripts/region-tag.sh $$region) && [ -n "$$tag" ] || { echo "no build tag for region \"$$region\"" >&2; exit 1; }; \
+		go build -ldflags "$(LDFLAGS)" -tags region_$$tag -o finfocus-plugin-aws-public-$$region ./cmd/finfocus-plugin-aws-public || exit 1; \
 	done
 	@echo "All region binaries built successfully!"
 	@ls -lh finfocus-plugin-aws-public-*
