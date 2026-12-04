@@ -598,6 +598,52 @@ func TestEstimateRDS_LicenseModelSources(t *testing.T) {
 	if !approxEqual(attr.GetUnitPrice(), 0.171) {
 		t.Errorf("attribute over tag: unit_price = %v, want 0.171", attr.GetUnitPrice())
 	}
+
+	// The Terraform attribute name still beats the Pulumi tag name: every
+	// attribute key is checked before any tag.
+	snakeAttrs, err := structpb.NewStruct(map[string]any{"license_model": "bring-your-own-license"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource.Attributes = snakeAttrs
+	snakeAttr := projected(t, plugin, resource)
+	if !approxEqual(snakeAttr.GetUnitPrice(), 0.171) {
+		t.Errorf("license_model attribute over licenseModel tag: unit_price = %v, want 0.171",
+			snakeAttr.GetUnitPrice())
+	}
+}
+
+// TestRDSLicenseShare verifies the hourly license share used for
+// cost_breakdown: the unbundled license when present, otherwise License
+// included minus a strictly cheaper same-edition BYOL rate. A BYOL rate that
+// is not cheaper gives no share, so compute never exceeds the instance cost.
+func TestRDSLicenseShare(t *testing.T) {
+	cases := []struct {
+		name   string
+		rate   pricing.RDSInstanceRate
+		want   float64
+		wantOK bool
+	}{
+		{"unbundled license", pricing.RDSInstanceRate{HourlyRate: 0.712, LicenseHourly: 0.664}, 0.664, true},
+		{"oracle SE2 BYOL twin", pricing.RDSInstanceRate{
+			HourlyRate: 0.438, LicenseModel: pricing.RDSLicenseIncluded, BYOLHourly: 0.171,
+		}, 0.267, true},
+		{"BYOL twin not cheaper", pricing.RDSInstanceRate{
+			HourlyRate: 0.438, LicenseModel: pricing.RDSLicenseIncluded, BYOLHourly: 0.5,
+		}, 0, false},
+		{"BYOL twin at the same rate", pricing.RDSInstanceRate{
+			HourlyRate: 0.438, LicenseModel: pricing.RDSLicenseIncluded, BYOLHourly: 0.438,
+		}, 0, false},
+		{"selected row is BYOL", pricing.RDSInstanceRate{
+			HourlyRate: 0.171, LicenseModel: pricing.RDSLicenseBYOL, BYOLHourly: 0.171,
+		}, 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := rdsLicenseShare(tc.rate)
+		if ok != tc.wantOK || !approxEqual(got, tc.want) {
+			t.Errorf("%s: rdsLicenseShare = %v, %v; want %v, %v", tc.name, got, ok, tc.want, tc.wantOK)
+		}
+	}
 }
 
 // TestEstimateRDS_LicenseModelUnrecognizedLogs verifies that an unrecognized
