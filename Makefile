@@ -119,6 +119,7 @@ lint-prose-ci: ## Vale output in reviewdog line format (used by CI)
 test: ## Run all tests
 	@echo "Running tests..."
 	@go test -v ./...
+	@bash ./scripts/build-region_test.sh
 
 .PHONY: test-race
 test-race: ## Run pricing tests with the race detector (fallback embed unless RACE_TAGS is set)
