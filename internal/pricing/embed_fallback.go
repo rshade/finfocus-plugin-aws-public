@@ -55,6 +55,16 @@ var rawEC2JSON = []byte(`{
         "locationType": "AWS Region",
         "regionCode": "unknown"
       }
+    },
+    "SKU_IO2": {
+      "sku": "SKU_IO2",
+      "productFamily": "Storage",
+      "attributes": {
+        "volumeApiName": "io2",
+        "locationType": "AWS Region",
+        "ebsAzConfiguration": "single-az",
+        "regionCode": "unknown"
+      }
     }
   },
   "terms": {
@@ -115,6 +125,21 @@ var rawEC2JSON = []byte(`{
               "description": "gp2 storage rate",
               "unit": "GB-Mo",
               "pricePerUnit": { "USD": "0.10" }
+            }
+          }
+        }
+      },
+      "SKU_IO2": {
+        "SKU_IO2.JRTCKXETXF": {
+          "offerTermCode": "JRTCKXETXF",
+          "sku": "SKU_IO2",
+          "effectiveDate": "2024-01-01T00:00:00Z",
+          "priceDimensions": {
+            "SKU_IO2.JRTCKXETXF.6YS6EN2CT7": {
+              "rateCode": "SKU_IO2.JRTCKXETXF.6YS6EN2CT7",
+              "description": "io2 storage rate",
+              "unit": "GB-month",
+              "pricePerUnit": { "USD": "0.125" }
             }
           }
         }

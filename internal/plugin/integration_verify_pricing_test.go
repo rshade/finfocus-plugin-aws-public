@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"regexp"
@@ -255,6 +256,31 @@ func TestIntegration_VerifyPricingEmbedded(t *testing.T) {
 
 		t.Logf("✓ c5.xlarge pricing verified: $%.2f/month (REAL pricing embedded!)",
 			resp.CostPerMonth)
+	})
+
+	// Test 4: io2 storage is listed in "GB-month" rather than "GB-Mo" (#514).
+	t.Run("VerifyRealPricing_io2", func(t *testing.T) {
+		resp, err := client.GetProjectedCost(ctx, &pbc.GetProjectedCostRequest{
+			Resource: &pbc.ResourceDescriptor{
+				Provider:     "aws",
+				ResourceType: "ebs",
+				Sku:          "io2",
+				Region:       "us-east-1",
+				Tags:         map[string]string{"size": "100"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("GetProjectedCost() for io2 failed: %v", err)
+		}
+
+		t.Logf("io2 100GB cost: $%.2f/month (per-GB: $%.4f)", resp.CostPerMonth, resp.UnitPrice)
+
+		if resp.UnitPrice <= 0 || resp.CostPerMonth <= 0 {
+			t.Fatalf("io2 returned $0 - io2 storage pricing is not indexed")
+		}
+		if want := resp.UnitPrice * 100; math.Abs(resp.CostPerMonth-want) > 0.01 {
+			t.Errorf("io2 cost = %.4f, want unit price x 100 GB = %.4f", resp.CostPerMonth, want)
+		}
 	})
 
 	t.Log("")
