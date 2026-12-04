@@ -45,6 +45,9 @@ type mockPricingClient struct {
 	cwLogsStorageRate     float64            // CloudWatch logs storage rate per GB-month
 	cwMetricsTiers        []pricing.TierRate // CloudWatch custom metrics tiers
 	elasticachePrices     map[string]float64 // key: "nodeType:engine" (e.g., "cache.m5.large:Redis")
+	rdsInstanceVCPUs      map[string]int     // key: "instanceType/engine"
+	rdsExtendedRates      map[string]float64 // key: "engine/majorVersion/year" (e.g., "PostgreSQL/11/1-2")
+	cacheExtendedRates    map[string]float64 // key: "nodeType:engine:year" (e.g., "cache.r6g.large:Redis:3")
 	ec2OnDemandCalled     int
 	ebsPriceCalled        int
 	s3PriceCalled         int
@@ -64,16 +67,19 @@ type mockPricingClient struct {
 // newMockPricingClient creates a new mockPricingClient with default values.
 func newMockPricingClient(region, currency string) *mockPricingClient {
 	return &mockPricingClient{
-		region:            region,
-		currency:          currency,
-		ec2Prices:         make(map[string]float64),
-		ebsPrices:         make(map[string]float64),
-		s3Prices:          make(map[string]float64),
-		rdsInstancePrices: make(map[string]float64),
-		rdsStoragePrices:  make(map[string]float64),
-		lambdaPrices:      make(map[string]float64),
-		dynamoDBPrices:    make(map[string]float64),
-		elasticachePrices: make(map[string]float64),
+		region:             region,
+		currency:           currency,
+		ec2Prices:          make(map[string]float64),
+		ebsPrices:          make(map[string]float64),
+		s3Prices:           make(map[string]float64),
+		rdsInstancePrices:  make(map[string]float64),
+		rdsStoragePrices:   make(map[string]float64),
+		lambdaPrices:       make(map[string]float64),
+		dynamoDBPrices:     make(map[string]float64),
+		elasticachePrices:  make(map[string]float64),
+		rdsInstanceVCPUs:   make(map[string]int),
+		rdsExtendedRates:   make(map[string]float64),
+		cacheExtendedRates: make(map[string]float64),
 	}
 }
 
@@ -261,6 +267,39 @@ func (m *mockPricingClient) CloudWatchMetricsTiers() ([]pricing.TierRate, bool) 
 		return result, true
 	}
 	return nil, false
+}
+
+func (m *mockPricingClient) RDSInstanceVCPU(instanceType, engine string) (int, bool) {
+	n, ok := m.rdsInstanceVCPUs[instanceType+"/"+engine]
+	return n, ok && n > 0
+}
+
+// RDSExtendedSupportRate matches the version by dotted prefix, longest first,
+// like the real client.
+func (m *mockPricingClient) RDSExtendedSupportRate(
+	engine, engineVersion string,
+	year pricing.ExtendedSupportYear,
+) (pricing.RDSExtendedSupportRate, bool) {
+	parts := strings.Split(strings.TrimSpace(engineVersion), ".")
+	for n := len(parts); n > 0; n-- {
+		major := strings.Join(parts[:n], ".")
+		if rate, ok := m.rdsExtendedRates[engine+"/"+major+"/"+string(year)]; ok && major != "" {
+			return pricing.RDSExtendedSupportRate{MajorVersion: major, PerVCPUHour: rate}, true
+		}
+	}
+	return pricing.RDSExtendedSupportRate{}, false
+}
+
+func (m *mockPricingClient) ElastiCacheExtendedSupportPricePerHour(
+	nodeType, engine string,
+	year pricing.ExtendedSupportYear,
+) (float64, bool) {
+	normalized := strings.ToLower(engine)
+	if len(normalized) > 0 {
+		normalized = strings.ToUpper(normalized[:1]) + normalized[1:]
+	}
+	rate, ok := m.cacheExtendedRates[nodeType+":"+normalized+":"+string(year)]
+	return rate, ok
 }
 
 func (m *mockPricingClient) ElastiCacheOnDemandPricePerHour(instanceType, engine string) (float64, bool) {

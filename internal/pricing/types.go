@@ -70,6 +70,33 @@ type rdsInstancePrice struct {
 	Unit       string
 	HourlyRate float64
 	Currency   string
+	// VCPU is the vcpu attribute of the same Price List row as HourlyRate.
+	// It is 0 when the row has no positive integer vcpu. The count is kept per
+	// row because it varies by engine for some classes (SQL Server reports
+	// fewer vCPUs than MySQL for several db.m7i sizes).
+	VCPU int
+}
+
+// ExtendedSupportYear is an AWS extended support pricing year bucket.
+type ExtendedSupportYear string
+
+const (
+	// ExtendedSupportYears1To2 is the rate for the first two years of extended
+	// support (Price List "Year 1, Year 2" for RDS, "Yr1_Yr2" for ElastiCache).
+	ExtendedSupportYears1To2 ExtendedSupportYear = "1-2"
+	// ExtendedSupportYear3 is the rate for the third year of extended support
+	// (Price List "Year 3" for RDS, "Yr3" for ElastiCache).
+	ExtendedSupportYear3 ExtendedSupportYear = "3"
+)
+
+// RDSExtendedSupportRate is the RDS extended support fee for one engine major
+// version and pricing year.
+type RDSExtendedSupportRate struct {
+	// MajorVersion is the published engine major version that matched the
+	// requested engine version, for example "8.0" or "11".
+	MajorVersion string
+	// PerVCPUHour is the fee in USD per vCPU per hour.
+	PerVCPUHour float64
 }
 
 // rdsStoragePrice represents the per-GB-month cost for RDS storage.

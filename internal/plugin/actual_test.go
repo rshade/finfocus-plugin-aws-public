@@ -178,6 +178,22 @@ func (m *mockPricingClientActual) ElastiCacheOnDemandPricePerHour(instanceType, 
 	return 0.156, true // Default cache.m5.large pricing
 }
 
+func (m *mockPricingClientActual) RDSInstanceVCPU(_, _ string) (int, bool) {
+	return 0, false
+}
+
+func (m *mockPricingClientActual) RDSExtendedSupportRate(
+	_, _ string, _ pricing.ExtendedSupportYear,
+) (pricing.RDSExtendedSupportRate, bool) {
+	return pricing.RDSExtendedSupportRate{}, false
+}
+
+func (m *mockPricingClientActual) ElastiCacheExtendedSupportPricePerHour(
+	_, _ string, _ pricing.ExtendedSupportYear,
+) (float64, bool) {
+	return 0, false
+}
+
 func newTestPluginForActual() *AWSPublicPlugin {
 	logger := zerolog.New(nil).Level(zerolog.InfoLevel)
 	return NewAWSPublicPlugin("us-east-1", "test-version", &mockPricingClientActual{

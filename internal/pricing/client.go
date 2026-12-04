@@ -171,6 +171,22 @@ type PricingClient interface {
 	// Returns (price, true) if found, (0, false) if not found.
 	ElastiCacheOnDemandPricePerHour(instanceType, engine string) (float64, bool)
 
+	// RDSInstanceVCPU returns the vCPU count of the Price List row behind the
+	// RDSOnDemandPricePerHour rate for instanceType and engine.
+	// Returns (count, true) if found, (0, false) if not found.
+	RDSInstanceVCPU(instanceType, engine string) (int, bool)
+
+	// RDSExtendedSupportRate returns the RDS extended support fee per vCPU-hour
+	// for an engine (Price List name, e.g. "PostgreSQL"), an engine version
+	// matched to a published major version, and a pricing year.
+	// Returns (rate, true) if found, (RDSExtendedSupportRate{}, false) otherwise.
+	RDSExtendedSupportRate(engine, engineVersion string, year ExtendedSupportYear) (RDSExtendedSupportRate, bool)
+
+	// ElastiCacheExtendedSupportPricePerHour returns the extended support fee per
+	// node hour for a node type, engine (case-insensitive), and pricing year.
+	// Returns (price, true) if found, (0, false) if not found.
+	ElastiCacheExtendedSupportPricePerHour(nodeType, engine string, year ExtendedSupportYear) (float64, bool)
+
 	// FargateOnDemandRates returns the on-demand Linux Fargate vCPU-hour and
 	// GiB-hour rates. Shared by EKS Fargate pods and ECS Fargate tasks.
 	// architecture: "x86_64" (or empty) or "arm64".
@@ -225,6 +241,9 @@ type Client struct {
 	rdsInstanceIndex map[string]rdsInstancePrice
 	rdsStorageIndex  map[string]rdsStoragePrice
 
+	// RDS extended support fee per vCPU-hour (key: "engine/majorVersion/year")
+	rdsExtendedSupportIndex map[string]float64
+
 	// EKS pricing (single cluster rate)
 	eksPricing *eksPrice
 
@@ -253,6 +272,9 @@ type Client struct {
 
 	// ElastiCache pricing index (key: "instanceType:engine", e.g., "cache.m5.large:Redis")
 	elasticacheIndex map[string]elasticacheInstancePrice
+
+	// ElastiCache extended support fee per node hour (key: "instanceType:engine:year")
+	elasticacheExtendedSupportIndex map[string]float64
 
 	// Fargate on-demand rates by architecture ("x86_64", "arm64")
 	fargateRates map[string]FargateRates
@@ -311,6 +333,8 @@ func (c *Client) init() error { //nolint:gocognit,gocyclo,cyclop,funlen // one p
 		c.rdsInstanceIndex = make(map[string]rdsInstancePrice, 5000)         // instance×engine combos
 		c.rdsStorageIndex = make(map[string]rdsStoragePrice, 100)            // storage types
 		c.elasticacheIndex = make(map[string]elasticacheInstancePrice, 1000) // node×engine combos
+		c.rdsExtendedSupportIndex = make(map[string]float64, 32)             // engine×major×year
+		c.elasticacheExtendedSupportIndex = make(map[string]float64, 200)    // node×engine×year
 		c.fargateRates = make(map[string]FargateRates, 2)                    // x86_64 and arm64
 
 		// Parse each service file in parallel for faster initialization.
@@ -963,11 +987,21 @@ func (c *Client) parseRDSPricing(data []byte) (string, error) { //nolint:gocogni
 				prev, seen := instanceChoices[key]
 				if !seen || rank < prev.rank || (rank == prev.rank && rate < prev.price.HourlyRate) {
 					instanceChoices[key] = instanceChoice{
-						price: rdsInstancePrice{Unit: unit, HourlyRate: rate, Currency: currencyUSD},
-						rank:  rank,
+						price: rdsInstancePrice{
+							Unit:       unit,
+							HourlyRate: rate,
+							Currency:   currencyUSD,
+							VCPU:       positiveInt(attrs["vcpu"]),
+						},
+						rank: rank,
 					}
 				}
 			}
+		}
+
+		// RDS extended support fees carry no productFamily.
+		if prod.ProductFamily == "" {
+			c.indexRDSExtendedSupport(&pricing, sku, attrs)
 		}
 
 		// RDS Database Storage. Only Single-AZ storage is indexed, matching the
@@ -1527,6 +1561,13 @@ func (c *Client) parseElastiCachePricing(data []byte) (string, error) {
 
 		if region == "" && attrs["regionCode"] != "" {
 			region = attrs["regionCode"]
+		}
+
+		// Extended support node fees are indexed separately from node rates.
+		if prod.ProductFamily == "Cache Instance" && attrs["locationType"] == locationTypeAWSRegion &&
+			isExtendedSupportCacheNodeUsage(attrs["usagetype"]) {
+			c.indexElastiCacheExtendedSupport(&pricing, sku, attrs)
+			continue
 		}
 
 		// Cache Instances. Only standard in-region nodes are indexed; extended
