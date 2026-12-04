@@ -329,10 +329,7 @@ func (p *AWSPublicPlugin) lambdaPricingSpec(resource *pbc.ResourceDescriptor) *p
 // rdsPricingSpec returns the pricing specification for RDS instances.
 func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.PricingSpec {
 	instanceType := resource.GetSku()
-	engine := defaultRDSEngine
-	if e, ok := pricingTags(resource)["engine"]; ok && e != "" {
-		engine = e
-	}
+	engine := resolveRDSEngine(pricingTags(resource)).priceList
 
 	hourlyRate, found := p.pricing.RDSOnDemandPricePerHour(instanceType, engine)
 	if !found {

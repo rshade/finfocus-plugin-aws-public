@@ -213,6 +213,27 @@ var engineNormalization = map[string]string{
 	"sql-server":        awsEngineSQLServer,
 }
 
+// rdsEngine is the engine an RDS request is priced as.
+type rdsEngine struct {
+	// priceList is the Price List databaseEngine name used as the index key,
+	// for example "PostgreSQL".
+	priceList string
+	// defaulted is true when the input was absent or not recognized, so MySQL
+	// is priced instead.
+	defaulted bool
+}
+
+// resolveRDSEngine maps the engine input to the Price List engine name.
+// GetProjectedCost and GetPricingSpec both use it, so they look up the same
+// index key. An absent or unrecognized engine is priced as MySQL.
+func resolveRDSEngine(tags map[string]string) rdsEngine {
+	input := strings.ToLower(tags["engine"])
+	if name, ok := engineNormalization[input]; ok {
+		return rdsEngine{priceList: name}
+	}
+	return rdsEngine{priceList: awsEngineMySQL, defaulted: true}
+}
+
 // validRDSStorageTypes contains the supported RDS storage volume types.
 var validRDSStorageTypes = map[string]bool{
 	volumeTypeGP2: true,
@@ -1175,25 +1196,10 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		instanceType = extractAWSSKU(pricingTags(resource))
 	}
 
-	// Extract engine from tags, default to MySQL
-	engine := defaultRDSEngine
-	engineDefaulted := true
-	if pricingTags(resource) != nil {
-		if engineTag, ok := pricingTags(resource)["engine"]; ok && engineTag != "" {
-			engine = strings.ToLower(engineTag)
-			engineDefaulted = false
-		}
-	}
-
-	// Normalize engine name for AWS pricing lookup
-	normalizedEngine, engineKnown := engineNormalization[engine]
-	if !engineKnown {
-		// Unknown engine - default to MySQL with note
-		normalizedEngine = awsEngineMySQL
-		engineDefaulted = true
-	}
-
 	tags := pricingTags(resource)
+	engine := resolveRDSEngine(tags)
+	normalizedEngine := engine.priceList
+	engineDefaulted := engine.defaulted
 
 	storageType := strings.ToLower(firstTag(tags, rdsTagStorageType, rdsTagStorageTypeLegacy))
 	storageDefaulted := false
