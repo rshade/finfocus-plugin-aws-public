@@ -1,0 +1,236 @@
+# Implementation Plan: RDS License Model, Engine Edition, and SQL Server License Pricing
+
+**Branch**: `001-rds-license-pricing` | **Date**: 2026-12-03 | **Spec**: [spec.md](spec.md)
+**Input**: Feature specification from `specs/001-rds-license-pricing/spec.md` (issue #511)
+
+## Summary
+
+Three changes ship in one PR, each in its own commit, stacked on #510
+(`001-extended-support-pricing`). The PR is preceded by a test-only commit
+that pins today's Oracle and SQL Server output.
+
+1. **Engine and edition (fix).** One resolver maps AWS engine values
+   (`sqlserver-se`, `oracle-ee`, `db2-se`, ...) to a Price List engine and
+   edition for every RPC, recommendations included. The RDS index keeps
+   every variant per class and engine.
+2. **Declared `licenseModel` (feat).** The lookup filters by the declared
+   model, and `cost_breakdown.license` appears where a license share is
+   known.
+3. **SQL Server license on unbundled classes (fix).** Embed the
+   `AmazonRDSOCPULicenseFees` offer and add `vCPU x (SQL Server + Windows)`
+   to unbundled rows, so `unit_price` includes the license.
+
+## Technical Context
+
+**Language/Version**: Go 1.27+
+**Primary Dependencies**: finfocus-spec v0.7.13 (`pluginsdk`, `pbc`), zerolog
+**Storage**: N/A (in-memory indexes built from `//go:embed` price lists)
+**Testing**: `go test` (table tests, mock pricing clients, parser fixtures, golden snapshots, region-tagged embedded-data tests)
+**Target Platform**: Linux, macOS, and Windows region binaries, plus the router
+**Project Type**: single
+**Performance Goals**: GetProjectedCost < 100ms. A lookup scans the few variants of one key (license models x editions).
+**Constraints**:
+- air-gapped;
+- one new embedded offer, about 14 KB per region, unfiltered;
+- no proto change;
+- no metadata key standing in for a spec field;
+- `.golangci.yml` unchanged.
+
+**Scale/Scope**: about 4,800 eligible RDS rows and 10 license rows per region; 4 RPCs.
+
+## Constitution Check
+
+*GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
+
+| Principle | Check | Result |
+| --- | --- | --- |
+| I. Simplicity | One engine table replaces two. One lookup (`RDSInstancePrice`) replaces two (`RDSOnDemandPricePerHour`, `RDSInstanceVCPU`). The license parser lives in its own file. No new service path. | Pass |
+| II. Testing | Goldens before any change, a failing repro for each fix, parser fixtures, SDK validator on every breakdown, region-data tests. Mocks only of our own `PricingClient`. | Pass |
+| III. Protocol | Proto-defined `cost_breakdown` and the existing `PricingUnavailableError` path ($0 response, empty actual results) only. No stdout. Attributes are not logged; an unrecognized `licenseModel` gets a WARN naming the field and a billing-detail note. | Pass |
+| IV. Performance | Indexes built once under `sync.Once`. The new offer adds about 14 KB per binary and one parse goroutine. | Pass |
+| IV. Indexed lookups | The index stays a map keyed by class and engine. A lookup then walks that key's short, pre-sorted variant slice (license models x editions), never the price list. | Pass |
+| V. Build | New embed var in the template, both gov files, the fallback, and the generated region files. `make verify-embeds` and `make lint` gate it. | Pass |
+| Security | No credentials. `licenseModel` values outside the allow-list are dropped unlogged. | Pass |
+| No pricing-data filtering | The new offer is embedded whole. The RDS parser keeps today's eligibility rules (research R4). | Pass |
+| ROADMAP guardrails | Static Price List data only. The user declares the license model; nothing is inferred. | Pass |
+
+Post-design re-check: pass. One exception is recorded below.
+
+## Complexity Tracking
+
+| Item | Why needed | Simpler alternative rejected because |
+| --- | --- | --- |
+| A second embedded offer for RDS | AWS publishes the unbundled license only in `AmazonRDSOCPULicenseFees` | A "license excluded" note leaves every 7th-generation-and-later SQL Server estimate 2 to 3 times low (research R6) |
+
+## Project Structure
+
+### Documentation (this feature)
+
+```text
+specs/001-rds-license-pricing/
+├── spec.md
+├── plan.md
+├── research.md
+├── data-model.md
+├── quickstart.md
+├── contracts/rds-license-rpc.md
+├── checklists/requirements.md
+└── tasks.md
+```
+
+### Source Code (repository root)
+
+```text
+internal/pricing/
+├── types.go                      # rdsInstanceVariant, RDSInstanceQuery, RDSInstanceRate, rdsLicenseFee
+├── client.go                     # PricingClient.RDSInstancePrice; parseRDSPricing keeps variants; init() parse goroutine
+├── rds_instance.go               # NEW: variant sort, query match, BYOL twin, license resolution
+├── rds_license.go                # NEW: parseRDSLicensePricing (operation -> rates)
+├── metadata.go                   # ServiceRDSLicense in Files() and both switches
+├── embed_fallback.go             # rawRDSLicenseJSON minimal offer
+├── embed_govw1.go, embed_gove1.go   # hand-edited embed var
+├── embed_*.go (10 regions)       # regenerated by make generate-embeds
+├── rds_instance_test.go          # NEW: fixtures, variants, determinism
+├── rds_license_test.go           # NEW: parser, prefixes, missing rates
+├── rds_license_embed_test.go     # NEW, region_use1: coverage + key rates
+└── embed_test.go                 # AllServicesValid gains the new var
+
+internal/plugin/
+├── projected.go                  # engine table + resolver; estimateRDS uses RDSInstancePrice
+├── rds_license.go                # NEW: license model parse, rdsLicenseShare, detail and breakdown helpers
+├── attr_aliases.go               # licenseModel <-> license_model
+├── extended_support.go           # vCPU from RDSInstanceRate
+├── pricingspec.go                # rdsPricingSpec: same query, assumption lines
+├── recommendations.go            # shared resolver, full-rate comparison, family output
+├── freshness.go                  # older of RDS and license offer dates
+├── rds_license_golden_test.go    # NEW: Oracle, SQL Server, MySQL, Postgres snapshots (commit 0)
+├── rds_license_test.go           # NEW: scenarios per story, SDK validator
+├── recommendations_test.go       # real-key repro, guard, Graviton reasoning line
+├── plugin_test.go, actual_test.go   # mocks: RDSInstancePrice
+└── testdata/terraform/           # aws_db_instance fixture gains license_model
+
+tools/generate-pricing/main.go    # AmazonRDSOCPULicenseFees -> rdslicense
+tools/generate-embeds/            # template + main_test expected lines
+scripts/verify-regions.sh         # SERVICES gains rdslicense
+README.md, CLAUDE.md, ROADMAP.md  # docs
+```
+
+**Structure Decision**: Extend the RDS parser and estimator in place. New
+logic goes in new files (`rds_instance.go` and `rds_license.go` in each
+package), so `client.go` (2,437 lines) and `projected.go` (2,433 lines) grow
+only at the call sites.
+
+## Design
+
+### Commit 0: pin today's output (test only)
+
+Golden tests compare the whole response with `proto.Equal`, using
+`mockPricingClient`. Cases:
+
+- `oracle-se2`, `oracle-ee`, `sqlserver-se`, `sqlserver-ex`, and `db2-se` on
+  `db.m5.large`;
+- `sqlserver-se` on `db.m7i.xlarge`;
+- MySQL and PostgreSQL with a `licenseModel` tag.
+
+They record today's MySQL fallback. Later commits edit the expected literals
+on purpose, and each edit is named in the commit body.
+
+### Commit 1: engine and edition (`fix(plugin)`)
+
+1. **Resolver.** In `projected.go`, an engine table (data-model.md) replaces
+   `engineNormalization`, and `rdsEngine` gains `edition` and `family`.
+   `normalizeRDSEngine` and `extractRDSEngine` in `recommendations.go` call
+   the same resolver.
+2. **Index.** `parseRDSPricing` appends a `rdsInstanceVariant` per eligible
+   row instead of keeping one, then sorts each slice (rank, rate, SKU). It
+   also reads `unbundledLicensing`.
+3. **Lookup.** `RDSInstancePrice(RDSInstanceQuery)` replaces
+   `RDSOnDemandPricePerHour` and `RDSInstanceVCPU` on the interface, the
+   client, and both mocks. #510's `rdsExtendedSupportFee` reads `VCPU` from
+   the result.
+4. **Callers.** `estimateRDS`, `rdsPricingSpec`, and the two recommendation
+   lookups pass engine and edition. The billing detail names the edition for
+   Oracle, SQL Server, and Db2.
+5. **Recommendations.**
+   - Lookups use the Price List engine; output keeps the family.
+   - Graviton checks use the family. That fixes the `:664` check, which does
+     not lower-case the engine.
+   - Aurora families are skipped.
+   - A pair whose `Unbundled` flags differ is skipped. This guard is
+     temporary, until commit 3.
+6. **Failing first.** A recommendations test with Price List keys in the mock
+   fails on the base (no recommendation), and a projected test for
+   `sqlserver-se` fails on the base (MySQL rate).
+
+### Commit 2: declared license model (`feat(plugin)`)
+
+1. Alias pair `licenseModel` and `license_model`. `parseRDSLicenseModel`
+   applies the allow-list; an unrecognized value gets a note and a WARN.
+2. The query carries `LicenseModel`. When a declared model has no variant,
+   `estimateRDS` returns the existing `PricingUnavailableError` with the
+   contract billing detail ($0 projected, empty actual results). `rdsPricingSpec` returns its not-found spec with that
+   assumption.
+3. `RDSInstanceRate` gains `BYOLHourly` and `AlternativeModels`, filled in
+   `rds_instance.go`.
+4. `rdsLicenseShare`, the breakdown, and `cost_per_month` are computed as
+   the sum of the components. A defaulted model adds a billing-detail note
+   and a `defaults_applied` entry (FR-008).
+5. Recommendations pass the declared model for both sides.
+6. The Terraform `aws_db_instance` fixture gains `license_model`.
+
+### Commit 3: SQL Server license (`fix(pricing)`)
+
+1. **Generator**: `"AmazonRDSOCPULicenseFees": "rdslicense"` in
+   `serviceConfig` and in the default service list.
+2. **Embeds**: the template, both gov files, the fallback (a minimal offer
+   with the Standard and BYOM rows), and `make generate-embeds` for the 10
+   generated files. Run `make verify-embeds`.
+3. **Pricing**:
+   - `parseRDSLicensePricing` in `rds_license.go`.
+   - A non-critical `wg.Go` in `init()`.
+   - Variants gain `Operation` and `WindowsMultiplier`.
+   - `RDSInstancePrice` fills `LicenseHourly` or `LicenseMissing` for
+     unbundled rows.
+   - `ServiceRDSLicense` metadata.
+4. **Plugin**:
+   - `unit_price` = `HourlyRate + LicenseHourly`.
+   - The `license` component and the detail text, including the 4-vCPU and
+     missing-rate notes.
+   - `rdsPricingSpec` assumption lines.
+   - Freshness uses the older of the RDS and license dates when
+     `LicenseHourly > 0`.
+5. **Recommendations**: the commit-1 guard is replaced by a full-rate
+   comparison, and a missing license on either side skips the pair.
+6. `scripts/verify-regions.sh` `SERVICES` and the `generate-embeds` test
+   expectations gain the new file.
+
+### Docs (in the commits that change behavior)
+
+- README and `CLAUDE.md` "RDS Instances": the engine table, `licenseModel`,
+  the unbundled fee, the error, and what is out of scope.
+- `CLAUDE.md` "Embedded Pricing Data": the new file row.
+- `ROADMAP.md`: a 2026-Q4 completed entry for #511.
+- Do not run `update-agent-context.sh`, because it rewrites `CLAUDE.md`
+  "Active Technologies" with nothing new.
+
+### Order of work
+
+1. Commit 0.
+2. Commit 1 (US1 plus the engine half of US4).
+3. Commit 2 (US2).
+4. Commit 3 (US3 plus the rest of US4).
+5. Docs and the final gate.
+
+No commit holds a failing test. A reproduction test lands in the commit that
+fixes it, with the base failure quoted in the commit body. Compile and test
+steps are marked `[BUILD]` in `tasks.md` for the shared build lock.
+
+## Risks
+
+| Risk | Mitigation |
+| --- | --- |
+| The variant index changes the default selection | FR-004 rank unchanged. The determinism test, the parser fixtures with several variants per key, and the goldens pin it. |
+| SQL Server prices jump (bundled classes 2 to 4 times, unbundled 2 to 3 times) | Intended. Call it out in the PR body with the examples, and update the commit-0 goldens on purpose. |
+| A gov or new region lacks some license rows | FR-011 degraded note. The coverage test runs on us-east-1. Gov has no Developer rows, which are BYOM and are not covered by FR-019. |
+| The new embed is missed in one of the gov files or the template | `make verify-embeds`, plus a `grep` of both gov files in the final gate. Gov data is not generated locally, so CI's all-region build is the compile check. |
+| `release-please` changelog entries | Commit types `fix`/`feat`. Do not edit `CHANGELOG.md`. |
