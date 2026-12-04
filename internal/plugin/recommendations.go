@@ -589,9 +589,9 @@ func extractRDSLookup(tags map[string]string) rdsLookup {
 // only as bring-your-own-license would otherwise be compared with a License
 // included current class, and the license would count as savings.
 //
-// ok is false when either rate is missing, or when one class bills the SQL
-// Server license separately (unbundled) and the other includes it: those
-// rates are not comparable either.
+// The rates are full hourly rates: an unbundled SQL Server class includes its
+// separately billed license. ok is false when either rate, or either side's
+// license, is missing.
 func (p *AWSPublicPlugin) rdsRecommendationRates(
 	instanceType, targetType string,
 	lookup rdsLookup,
@@ -610,10 +610,10 @@ func (p *AWSPublicPlugin) rdsRecommendationRates(
 	query.Edition = current.Edition
 	query.LicenseModel = current.LicenseModel
 	target, found := p.pricing.RDSInstancePrice(query)
-	if !found || current.Unbundled != target.Unbundled {
+	if !found || current.LicenseMissing || target.LicenseMissing {
 		return 0, 0, false
 	}
-	return current.HourlyRate, target.HourlyRate, true
+	return current.HourlyRate + current.LicenseHourly, target.HourlyRate + target.LicenseHourly, true
 }
 
 // generateRDSRecommendations creates recommendations for an RDS instance.

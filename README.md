@@ -209,9 +209,22 @@ Each region has its own binary to minimize size and ensure accurate pricing:
   `RDS Oracle Enterprise (license model license-included) instance type "db.m5.large" not found in pricing data`.
   `GetActualCost` returns no results for it. No other model is used
   instead.
-- Recommendations compare classes of the same engine, edition, and license
-  model. They skip Aurora, and skip a SQL Server move between a class that
-  includes the license and one that bills it separately.
+- SQL Server on 7th and 8th generation classes (m7i, r7i, m8i, r8i, m8id,
+  r8id, m8a, r8a, x2m) bills the license separately from the instance. The
+  estimate adds it from the AWS RDS license fee offer:
+  `vCPU × (SQL Server rate + Windows rate)` per hour. Bring your own media
+  and Developer editions pay only the Windows rate. `unit_price` includes
+  it, `cost_breakdown.license` shows it, and `billing_detail` names it, for
+  example `+ SQL Server and Windows license, 4 vCPU x $0.1660/vCPU-hr`.
+  - The fee is billed on the class's own vCPU count. Under 4 vCPUs the
+    detail adds `(Microsoft 4-vCPU SQL Server license minimum may apply)`.
+  - When the offer has no rate for the class, the estimate uses the
+    instance rate alone and says
+    `(SQL Server license billed separately on this instance class; not included)`.
+  - `pricing_as_of` is then the older of the two offers' dates.
+- Recommendations compare full hourly rates, license included, for classes
+  of the same engine, edition, and license model. They skip Aurora, and skip a class whose SQL Server license rate is
+  missing.
 
 **RDS and ElastiCache extended support:**
 

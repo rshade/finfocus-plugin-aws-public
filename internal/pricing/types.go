@@ -97,6 +97,27 @@ type RDSInstanceVariant struct {
 	// Unbundled is true for rows with unbundledLicensing "TRUE": the SQL
 	// Server license is billed separately from this instance rate.
 	Unbundled bool
+	// Operation is the row's operation ("CreateDBInstance:0012"), which keys
+	// its SQL Server and Windows license fees in AmazonRDSOCPULicenseFees.
+	Operation string
+	// WindowsMultiplier is the row's windowslicensemultiplier, 1 when absent
+	// or invalid.
+	WindowsMultiplier float64
+	// InstanceUsage is true for an "InstanceUsage:" row. AWS repeats most
+	// rows with usage type "UnusedBox:" at the same rate but without the
+	// unbundledLicensing flag, so selection prefers the InstanceUsage row.
+	InstanceUsage bool
+}
+
+// RDSLicenseFee is the per-vCPU-hour license charge AWS bills separately on
+// an unbundled SQL Server class, from the AmazonRDSOCPULicenseFees offer.
+type RDSLicenseFee struct {
+	// SQLServerPerVCPUHour is the SQL Server license rate; 0 for bring your
+	// own media and Developer editions, which pay only the Windows fee.
+	SQLServerPerVCPUHour float64
+	// WindowsPerVCPUHour is the Windows license rate. In RDSInstanceRate it
+	// already includes the row's Windows license multiplier.
+	WindowsPerVCPUHour float64
 }
 
 // RDSInstanceQuery selects an RDS instance variant. Empty Edition or
@@ -132,6 +153,15 @@ type RDSInstanceRate struct {
 	// class, engine, and selected edition. Above 1, a query without a
 	// LicenseModel chose one of several models by the default preference.
 	AlternativeModels int
+	// LicenseHourly is the separately billed license charge per hour for an
+	// unbundled row: VCPU x (SQL Server + Windows x multiplier). It is 0 for
+	// a bundled row, whose HourlyRate already includes the license.
+	LicenseHourly float64
+	// LicenseFee is the per-vCPU-hour rate behind LicenseHourly.
+	LicenseFee RDSLicenseFee
+	// LicenseMissing is true for an unbundled row whose license charge could
+	// not be resolved (no rate for its operation, or no vCPU count).
+	LicenseMissing bool
 }
 
 // ExtendedSupportYear is an AWS extended support pricing year bucket.

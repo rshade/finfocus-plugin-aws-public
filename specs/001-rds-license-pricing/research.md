@@ -97,10 +97,18 @@ Eligible us-east-1 rows, one `InstanceUsage` row per key:
   0.088). With an edition, Express is always picked. The PR body lists this
   as a price change.
 
-## R4. `UnusedBox` rows need no filter
+## R4. `UnusedBox` rows need no filter, but must lose the tie-break
 
 - **Decision**: Keep the current eligibility rules. Add no `InstanceUsage`
-  filter.
+  filter. Prefer the `InstanceUsage` row over its `UnusedBox` twin in
+  variant selection, right after rank.
+- **Amended during implementation (commit 3)**: the twins are not identical.
+  No `UnusedBox` row carries `unbundledLicensing` (0 of 2,355). With equal
+  rank and rate, the SKU tie-break picked the `UnusedBox` twin for 158
+  unbundled SQL Server keys, so those classes looked bundled and lost the
+  license fee (`db.m7i.large` Standard: 0.178/hr instead of 0.510/hr). A
+  preference fixes that without dropping rows, so a region whose usage types
+  differ loses no data.
 - **Evidence**: Among eligible rows there are 2,469 `InstanceUsage` and
   2,355 `UnusedBox` rows.
   - Every `UnusedBox` row has the same rate as its `InstanceUsage` twin.

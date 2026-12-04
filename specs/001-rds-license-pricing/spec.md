@@ -73,7 +73,9 @@ resource property carries one.
 - Q: Is Aurora in scope? → A: No. Aurora stays on the MySQL fallback, as #510
   left it.
 - Q: Should the parser keep only `InstanceUsage` rows and drop `UnusedBox`
-  rows? → A: No. A filter would fix nothing and would add region-prefix risk.
+  rows? → A: No filter: it would add region-prefix risk. Selection prefers
+  the `InstanceUsage` row instead, because `UnusedBox` twins lack
+  `unbundledLicensing` (research R4, amended in commit 3).
   - With RDS Custom rows excluded (the existing rule), every `UnusedBox` row
     has the same rate as its `InstanceUsage` twin (us-east-1, 2026-12-02).
   - Each engine, class, license model, and edition has exactly one
@@ -314,8 +316,8 @@ Stories 1 to 3 and compare.
   PostgreSQL, and MariaDB responses are then unchanged. Oracle and SQL
   Server responses change only as FR-008, FR-013, FR-014, and FR-017
   allow.
-- **FR-005**: Variant selection MUST be deterministic: rank, then rate, then
-  SKU.
+- **FR-005**: Variant selection MUST be deterministic: rank, then an
+  `InstanceUsage` row before an `UnusedBox` twin, then rate, then SKU.
 - **FR-006**: The plugin MUST read `licenseModel` (alias `license_model`)
   from attributes, then tags.
   - It MUST accept `license-included`, `bring-your-own-license`,

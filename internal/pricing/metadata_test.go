@@ -47,6 +47,9 @@ func TestClient_PricingMetadata(t *testing.T) {
 	if got := client.PricingAsOf(); got != oldest {
 		t.Errorf("PricingAsOf() = %q, want oldest %q", got, oldest)
 	}
+	if meta, ok := client.PricingMetadata(ServiceRDSLicense); !ok || meta.OfferCode != "AmazonRDSOCPULicenseFees" {
+		t.Errorf("PricingMetadata(%q) = %+v, %v; want the AmazonRDSOCPULicenseFees header", ServiceRDSLicense, meta, ok)
+	}
 	if _, ok := client.PricingMetadata("not-a-service"); ok {
 		t.Error("PricingMetadata(unknown) = true, want false")
 	}

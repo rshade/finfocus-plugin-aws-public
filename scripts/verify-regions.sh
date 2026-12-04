@@ -157,8 +157,8 @@ for i in "${!region_array[@]}"; do
 done
 
 # Check per-service pricing data files exist (v0.0.12+ format)
-# Services: ec2, s3, rds, eks, lambda, dynamodb, elb, vpc, cloudwatch, elasticache, ecs, efs
-SERVICES=("ec2" "s3" "rds" "eks" "lambda" "dynamodb" "elb" "vpc" "cloudwatch" "elasticache" "ecs" "efs")
+# Services: ec2, s3, rds, eks, lambda, dynamodb, elb, vpc, cloudwatch, elasticache, ecs, efs, rdslicense
+SERVICES=("ec2" "s3" "rds" "eks" "lambda" "dynamodb" "elb" "vpc" "cloudwatch" "elasticache" "ecs" "efs" "rdslicense")
 for region in "${region_array[@]}"; do
     for service in "${SERVICES[@]}"; do
         pricing_file="$PRICING_DIR/data/${service}_$region.json"

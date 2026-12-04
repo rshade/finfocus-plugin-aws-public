@@ -17,6 +17,7 @@ func newRDSLicenseGoldenPlugin() *AWSPublicPlugin {
 	mock.rdsInstancePrices["db.m5.large/PostgreSQL"] = 0.178
 	mock.rdsInstancePrices["db.m7i.xlarge/MySQL"] = 0.356
 	mock.rdsVariants = rdsUSEast1Variants()
+	mock.rdsLicenseFees = rdsUSEast1LicenseFees()
 	mock.rdsStoragePrices["gp2"] = 0.115
 	return NewAWSPublicPlugin("us-east-1", "test", mock, zerolog.Nop())
 }

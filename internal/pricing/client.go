@@ -241,6 +241,10 @@ type Client struct {
 	// RDS extended support fee per vCPU-hour (key: "engine/majorVersion/year")
 	rdsExtendedSupportIndex map[string]float64
 
+	// SQL Server and Windows license fees on unbundled RDS classes (key:
+	// operation, e.g. "CreateDBInstance:0012")
+	rdsLicenseFees map[string]RDSLicenseFee
+
 	// EKS pricing (single cluster rate)
 	eksPricing *eksPrice
 
@@ -296,6 +300,7 @@ type Client struct {
 	metaElastiCache pricingRecord
 	metaECS         pricingRecord
 	metaEFS         pricingRecord
+	metaRDSLicense  pricingRecord
 }
 
 // NewClient creates a Client from embedded rawPricingJSON.
@@ -331,6 +336,7 @@ func (c *Client) init() error { //nolint:gocognit,gocyclo,cyclop,funlen // one p
 		c.rdsStorageIndex = make(map[string]rdsStoragePrice, 100)            // storage types
 		c.elasticacheIndex = make(map[string]elasticacheInstancePrice, 1000) // node×engine combos
 		c.rdsExtendedSupportIndex = make(map[string]float64, 32)             // engine×major×year
+		c.rdsLicenseFees = make(map[string]RDSLicenseFee, 16)                // one per SQL Server operation
 		c.elasticacheExtendedSupportIndex = make(map[string]float64, 200)    // node×engine×year
 		c.fargateRates = make(map[string]FargateRates, 2)                    // x86_64 and arm64
 
@@ -462,6 +468,13 @@ func (c *Client) init() error { //nolint:gocognit,gocyclo,cyclop,funlen // one p
 		wg.Go(func() {
 			if _, err := c.parseEFSPricing(rawEFSJSON); err != nil {
 				c.logger.Error().Err(err).Msg("failed to parse EFS pricing")
+			}
+		})
+
+		// 13. Parse the SQL Server license fees for unbundled RDS classes
+		wg.Go(func() {
+			if _, err := c.parseRDSLicensePricing(rawRDSLicenseJSON); err != nil {
+				c.logger.Error().Err(err).Msg("failed to parse RDS license fee pricing")
 			}
 		})
 
@@ -605,6 +618,12 @@ func (c *Client) init() error { //nolint:gocognit,gocyclo,cyclop,funlen // one p
 		// Fargate pricing validation
 		if len(c.fargateRates) == 0 {
 			c.logger.Warn().Str("region", c.region).Msg("Fargate pricing not loaded")
+		}
+
+		// RDS license fee validation: without it, unbundled SQL Server classes
+		// are priced without their license and say so in billing_detail.
+		if len(c.rdsLicenseFees) == 0 {
+			c.logger.Warn().Str("region", c.region).Msg("RDS SQL Server license fees not loaded")
 		}
 
 		// EFS pricing validation
@@ -983,6 +1002,10 @@ func (c *Client) parseRDSPricing(data []byte) (string, error) { //nolint:gocogni
 					VCPU:         positiveInt(attrs["vcpu"]),
 					SKU:          sku,
 					Unbundled:    attrs["unbundledLicensing"] == "TRUE",
+
+					Operation:         attrs["operation"],
+					WindowsMultiplier: windowsLicenseMultiplier(attrs["windowslicensemultiplier"]),
+					InstanceUsage:     isRDSInstanceUsage(attrs["usagetype"]),
 				})
 			}
 		}
@@ -1853,7 +1876,7 @@ func (c *Client) RDSInstancePrice(q RDSInstanceQuery) (RDSInstanceRate, bool) {
 	if err := c.init(); err != nil {
 		return RDSInstanceRate{}, false
 	}
-	return SelectRDSInstanceRate(c.rdsInstanceIndex[q.InstanceType+"/"+q.Engine], q)
+	return SelectRDSInstanceRate(c.rdsInstanceIndex[q.InstanceType+"/"+q.Engine], q, c.rdsLicenseFees)
 }
 
 // RDSStoragePricePerGBMonth returns monthly rate per GB for RDS storage.

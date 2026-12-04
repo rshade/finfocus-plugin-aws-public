@@ -47,6 +47,7 @@ type mockPricingClient struct {
 	elasticachePrices     map[string]float64                      // key: "nodeType:engine" (e.g., "cache.m5.large:Redis")
 	rdsInstanceVCPUs      map[string]int                          // key: "instanceType/engine"
 	rdsVariants           map[string][]pricing.RDSInstanceVariant // key: "instanceType/engine"; selected like the real client
+	rdsLicenseFees        map[string]pricing.RDSLicenseFee        // key: operation; applied to unbundled rdsVariants
 	rdsExtendedRates      map[string]float64                      // key: "engine/majorVersion/year" (e.g., "PostgreSQL/11/1-2")
 	cacheExtendedRates    map[string]float64                      // key: "nodeType:engine:year" (e.g., "cache.r6g.large:Redis:3")
 	ec2OnDemandCalled     int
@@ -169,7 +170,7 @@ func (m *mockPricingClient) RDSInstancePrice(q pricing.RDSInstanceQuery) (pricin
 	m.rdsInstanceCalled++
 	key := q.InstanceType + "/" + q.Engine
 	if variants, ok := m.rdsVariants[key]; ok {
-		return pricing.SelectRDSInstanceRate(variants, q)
+		return pricing.SelectRDSInstanceRate(variants, q, m.rdsLicenseFees)
 	}
 	price, found := m.rdsInstancePrices[key]
 	if !found {

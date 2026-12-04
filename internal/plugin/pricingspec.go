@@ -370,23 +370,24 @@ func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.
 		"Backup storage not included",
 		"Read replicas billed separately",
 	}
-	assumptions = append(assumptions, licenseDetail.notes()...)
+	assumptions = append(assumptions, licenseDetail.assumptions()...)
 	if line := p.rdsExtendedSupportAssumption(instanceType, rate.VCPU, tags); line != "" {
 		assumptions = append(assumptions, line)
 	}
 
 	return &pbc.PricingSpec{
-		Provider:     resource.GetProvider(),
-		ResourceType: resource.GetResourceType(),
-		Sku:          instanceType,
-		Region:       resource.GetRegion(),
-		BillingMode:  billingModePerHour,
-		RatePerUnit:  rate.HourlyRate,
-		Currency:     currencyUSD,
-		Unit:         unitHour,
-		Description:  fmt.Sprintf("RDS %s instance with %s engine", instanceType, engineName),
-		Source:       sourceAWSPublic,
-		Assumptions:  assumptions,
+		Provider:       resource.GetProvider(),
+		ResourceType:   resource.GetResourceType(),
+		Sku:            instanceType,
+		Region:         resource.GetRegion(),
+		BillingMode:    billingModePerHour,
+		RatePerUnit:    rate.HourlyRate + rate.LicenseHourly,
+		Currency:       currencyUSD,
+		Unit:           unitHour,
+		Description:    fmt.Sprintf("RDS %s instance with %s engine", instanceType, engineName),
+		Source:         sourceAWSPublic,
+		Assumptions:    assumptions,
+		PluginMetadata: markLicenseOffer(nil, rate.LicenseHourly > 0),
 	}
 }
 

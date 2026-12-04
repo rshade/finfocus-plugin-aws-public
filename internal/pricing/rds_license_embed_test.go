@@ -65,3 +65,35 @@ func TestEmbeddedData_RDSEditionRates(t *testing.T) {
 		t.Error("Oracle Enterprise License included found, want not sold")
 	}
 }
+
+// TestEmbeddedData_UnbundledSQLServerLicense verifies the SQL Server license
+// on unbundled classes against the us-east-1 RDS offer (2026-12-02) and the
+// AmazonRDSOCPULicenseFees offer (2026-11-20): db.m7i.2xlarge Standard is
+// 0.712/hr plus 4 vCPU x (0.12 + 0.046), and db.m7i.large has 2 vCPUs, so
+// its license is billed for 2.
+func TestEmbeddedData_UnbundledSQLServerLicense(t *testing.T) {
+	c, err := NewClient(zerolog.Nop())
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	cases := []struct {
+		class        string
+		wantInstance float64
+		wantVCPU     int
+	}{
+		{"db.m7i.2xlarge", 0.712, 4},
+		{"db.m7i.large", 0.178, 2},
+	}
+	for _, tc := range cases {
+		got, found := c.RDSInstancePrice(RDSInstanceQuery{
+			InstanceType: tc.class, Engine: "SQL Server", Edition: "Standard", LicenseModel: RDSLicenseIncluded,
+		})
+		wantLicense := float64(tc.wantVCPU) * (0.12 + 0.046)
+		if !found || !got.Unbundled || got.VCPU != tc.wantVCPU || math.Abs(got.HourlyRate-tc.wantInstance) > 1e-9 ||
+			math.Abs(got.LicenseHourly-wantLicense) > 1e-9 {
+			t.Errorf("%s SQL Server Standard = %+v (found %v), want %v/hr + %v license, %d vCPU",
+				tc.class, got, found, tc.wantInstance, wantLicense, tc.wantVCPU)
+		}
+	}
+}

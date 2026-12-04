@@ -313,6 +313,7 @@ Pricing data is embedded as separate per-service JSON files for maintainability:
 | DynamoDB | `dynamodb_{region}.json` | ~22KB |
 | ELB | `elb_{region}.json` | ~13KB |
 | EFS | `efs_{region}.json` | ~12KB |
+| RDS license fees | `rdslicense_{region}.json` | ~10KB |
 
 **Build Process:**
 
@@ -668,11 +669,37 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
   `recommended_config`, and the text; Graviton eligibility uses the family.
   The target is queried with the current row's edition and license model,
   so a target sold only as BYOL is never compared with a License included
-  current class. They skip engines the plugin does not price (Aurora,
-  `custom-*`), and skip a pair where one class bills the SQL Server license
-  separately (`Unbundled`) and the other does not
+  current class. Both sides are full hourly rates, unbundled license
+  included. They skip engines the plugin does not price (Aurora,
+  `custom-*`), and skip a pair where either side's license rate is missing
+  (`LicenseMissing`)
+- Unbundled SQL Server classes (`unbundledLicensing: "TRUE"`: m7i, r7i,
+  m8i, r8i, m8id, r8id, m8a, r8a, x2m) have an instance-only rate. The
+  license comes from the `AmazonRDSOCPULicenseFees` offer
+  (`rdslicense_{region}.json`, embed var `rawRDSLicenseJSON`, parser
+  `internal/pricing/rds_license.go`), keyed by the row's `operation`:
+  `LicenseHourly = vcpu × (SQL Server + Windows × windowslicensemultiplier)`.
+  Bring your own media and Developer rows pay only the Windows fee.
+  `unit_price` and `GetPricingSpec.rate_per_unit` include it,
+  `cost_breakdown.license` holds it, and `billing_detail` adds
+  `+ SQL Server and Windows license, <n> vCPU x $<rate>/vCPU-hr`. Under 4
+  vCPUs it ends with `(Microsoft 4-vCPU SQL Server license minimum may
+  apply)`. With no rate for the operation (`LicenseMissing`), the
+  instance-only rate is used and the detail ends with `(SQL Server license
+  billed separately on this instance class; not included)`. GovCloud
+  publishes no Developer edition rows, so those estimates take that note
+- AWS repeats most RDS rows with usage type `UnusedBox:` at the same rate
+  but without `unbundledLicensing`. `compareRDSInstanceVariants` prefers the
+  `InstanceUsage:` row (after the region prefix) right after rank, or the
+  license would be dropped for about a third of the unbundled classes
+- A response priced with the license offer reports the older of the RDS
+  and license `pricing_as_of` dates. `estimateRDS` and `rdsPricingSpec` mark
+  it with the transient `license_offer` metadata key, which the freshness
+  stamp removes. `TestEmbeddedData_UnbundledLicenseCoverage` fails when a
+  License included unbundled row has no SQL Server rate
 - `cost_per_month`: (hourly_rate × 730) + (storage_rate × size_GB), plus the
-  extended support fee when priced (see below)
+  extended support fee when priced (see below). `hourly_rate` includes the
+  unbundled SQL Server license
 - `billing_detail`: `RDS <class> <engine> [<edition>] [(<model>)], 730 hrs/month + <size>GB <type> storage`,
   plus a `(... defaulted ...)` note for each defaulted value
 
@@ -951,7 +978,7 @@ and excluded helps users accurately estimate total infrastructure costs.
 | ELB (ALB/NLB) | Fixed hourly + capacity unit charges | Data transfer, SSL/TLS termination, Gateway Load Balancer | N/A |
 | NAT Gateway | Hourly rate + data processing (per GB) | Data transfer OUT to internet, VPC peering transfer | N/A |
 | CloudWatch | Logs ingestion (tiered), storage, custom metrics (tiered) | Dashboards, alarms, contributor insights, cross-account | N/A |
-| RDS | Instance hours by engine, edition, and declared license model + storage (gp2/gp3/io1), extended support fee when `support_type=extended` | Multi-AZ, read replicas, backups, IOPS, Aurora extended support | ✅ gCO2e |
+| RDS | Instance hours by engine, edition, and declared license model + storage (gp2/gp3/io1), the SQL Server license on unbundled classes, extended support fee when `support_type=extended` | Multi-AZ, read replicas, backups, IOPS, Aurora extended support, Microsoft 4-vCPU license minimum | ✅ gCO2e |
 | S3 | Storage per GB-month by storage class | Requests, data transfer, lifecycle | ✅ gCO2e |
 | Lambda | Requests + compute (GB-seconds), x86_64/arm64 | Provisioned concurrency, Lambda@Edge | ✅ gCO2e |
 | DynamoDB | On-Demand/Provisioned throughput, storage | Global tables, streams, DAX, backups | ✅ gCO2e |

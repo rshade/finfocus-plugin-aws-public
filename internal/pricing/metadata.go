@@ -28,6 +28,9 @@ const (
 	ServiceECS = "ecs"
 	// ServiceEFS is the AmazonEFS offer.
 	ServiceEFS = "efs"
+	// ServiceRDSLicense is the AmazonRDSOCPULicenseFees offer, which prices
+	// the SQL Server and Windows license on unbundled RDS classes.
+	ServiceRDSLicense = "rdslicense"
 
 	// PricingVersionFallback is the version string embedded in dev builds.
 	PricingVersionFallback = "fallback"
@@ -48,6 +51,7 @@ func Files() []string {
 		ServiceElastiCache,
 		ServiceECS,
 		ServiceEFS,
+		ServiceRDSLicense,
 	}
 }
 
@@ -93,6 +97,8 @@ func (c *Client) rememberPricing(service string, src awsPricing) PricingMetadata
 		c.metaECS = rec
 	case ServiceEFS:
 		c.metaEFS = rec
+	case ServiceRDSLicense:
+		c.metaRDSLicense = rec
 	default:
 		c.logger.Warn().Str("service", service).Msg("pricing metadata ignored for unknown service file")
 	}
@@ -125,6 +131,8 @@ func (c *Client) record(service string) pricingRecord {
 		return c.metaECS
 	case ServiceEFS:
 		return c.metaEFS
+	case ServiceRDSLicense:
+		return c.metaRDSLicense
 	default:
 		return pricingRecord{}
 	}

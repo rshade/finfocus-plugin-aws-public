@@ -16,6 +16,12 @@ const (
 	rdsTagLicenseModel       = "licenseModel"
 	rdsTagLicenseModelLegacy = "license_model"
 	rdsDefaultLicenseModel   = "license_model"
+
+	// rdsSQLServerLicenseMinimumVCPU is the Microsoft per-instance license
+	// minimum; AWS bills the row's own vCPU count, so a smaller class says so.
+	rdsSQLServerLicenseMinimumVCPU = 4
+	rdsNoteLicenseMinimum          = "Microsoft 4-vCPU SQL Server license minimum may apply"
+	rdsNoteLicenseMissing          = "SQL Server license billed separately on this instance class; not included"
 )
 
 // rdsLicenseModels maps each AWS RDS licenseModel value to the Price List
@@ -74,11 +80,15 @@ func rdsLicenseModelValue(priceListModel string) string {
 	return ""
 }
 
-// rdsLicenseShare returns the hourly license share of the selected rate: the
-// License included rate minus the same-edition BYOL rate, when that BYOL rate
-// is strictly lower (Oracle Standard Two). ok is false when no share is
-// known.
+// rdsLicenseShare returns the hourly license share of the selected rate, and
+// false when no share is known. It is either the license fee billed
+// separately on an unbundled SQL Server class, or the License included rate
+// minus the same-edition BYOL rate when that BYOL rate is strictly lower
+// (Oracle Standard Two).
 func rdsLicenseShare(rate pricing.RDSInstanceRate) (float64, bool) {
+	if rate.LicenseHourly > 0 {
+		return rate.LicenseHourly, true
+	}
 	if rate.LicenseModel == pricing.RDSLicenseIncluded && rate.BYOLHourly > 0 && rate.BYOLHourly < rate.HourlyRate {
 		return rate.HourlyRate - rate.BYOLHourly, true
 	}
@@ -95,6 +105,14 @@ type rdsLicenseDetail struct {
 	// defaulted is the AWS licenseModel value to record in defaults_applied,
 	// "" when the model was not defaulted.
 	defaulted string
+	// charge follows the storage in billing_detail when an unbundled license
+	// is added, for example " + Windows license, 4 vCPU x $0.0460/vCPU-hr".
+	charge string
+	// caveat is a closing billing_detail remark about the unbundled license:
+	// the 4-vCPU minimum, or that the license is not included.
+	caveat string
+	// assumption is the GetPricingSpec line for the unbundled license.
+	assumption string
 }
 
 // describeRDSLicense names the license model for engines that sell several
@@ -108,6 +126,7 @@ func describeRDSLicense(engine rdsEngine, model rdsLicenseModel, rate pricing.RD
 	if model.unrecognized != "" {
 		detail.note = fmt.Sprintf("licenseModel %q not recognized; default license model used", model.unrecognized)
 	}
+	describeUnbundledLicense(&detail, rate)
 	if !engine.licensed() || rate.LicenseModel == "" {
 		return detail
 	}
@@ -119,6 +138,44 @@ func describeRDSLicense(engine rdsEngine, model rdsLicenseModel, rate pricing.RD
 		}
 	}
 	return detail
+}
+
+// describeUnbundledLicense fills the charge, caveat, and assumption for an
+// unbundled SQL Server row. A bundled row's rate already includes the license.
+func describeUnbundledLicense(detail *rdsLicenseDetail, rate pricing.RDSInstanceRate) {
+	switch {
+	case rate.LicenseMissing:
+		detail.caveat = rdsNoteLicenseMissing
+		detail.assumption = rdsNoteLicenseMissing
+	case rate.LicenseHourly > 0:
+		name := "Windows license"
+		if rate.LicenseFee.SQLServerPerVCPUHour > 0 {
+			name = "SQL Server and Windows license"
+		}
+		perVCPU := rate.LicenseFee.SQLServerPerVCPUHour + rate.LicenseFee.WindowsPerVCPUHour
+		detail.charge = fmt.Sprintf(" + %s, %d vCPU x $%.4f/vCPU-hr", name, rate.VCPU, perVCPU)
+		detail.assumption = fmt.Sprintf("Includes %s: $%.4f/hr (%d vCPU)", name, rate.LicenseHourly, rate.VCPU)
+		if rate.VCPU < rdsSQLServerLicenseMinimumVCPU {
+			detail.caveat = rdsNoteLicenseMinimum
+		}
+	}
+}
+
+// withCaveat appends the unbundled license caveat to a billing detail.
+func (d rdsLicenseDetail) withCaveat(billingDetail string) string {
+	if d.caveat == "" {
+		return billingDetail
+	}
+	return billingDetail + " (" + d.caveat + ")"
+}
+
+// assumptions returns the GetPricingSpec lines the license model adds.
+func (d rdsLicenseDetail) assumptions() []string {
+	lines := d.notes()
+	if d.assumption != "" {
+		lines = append(lines, d.assumption)
+	}
+	return lines
 }
 
 // notes returns the billing_detail notes the license model adds: none or one.

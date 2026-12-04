@@ -1195,10 +1195,10 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		Edition:      engine.edition,
 		LicenseModel: license.filter,
 	})
-	hourlyRate := rate.HourlyRate
 	if !found {
 		return nil, rdsPricingUnavailable(instanceType, engine, license)
 	}
+	hourlyRate := rate.HourlyRate + rate.LicenseHourly
 	licenseDetail := describeRDSLicense(engine, license, rate)
 	licenseHourly, _ := rdsLicenseShare(rate)
 
@@ -1255,14 +1255,12 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	}
 
 	engineName := rdsEngineDisplayName(normalizedEngine, rate.Edition) + licenseDetail.engineSuffix
+	billingDetail = fmt.Sprintf("RDS %s %s, 730 hrs/month + %dGB %s storage%s",
+		instanceType, engineName, storageSizeGB, storageType, licenseDetail.charge)
 	if len(defaultNotes) > 0 {
-		billingDetail = fmt.Sprintf("RDS %s %s, 730 hrs/month + %dGB %s storage (%s)",
-			instanceType, engineName, storageSizeGB, storageType, strings.Join(defaultNotes, ", "))
-	} else {
-		billingDetail = fmt.Sprintf("RDS %s %s, 730 hrs/month + %dGB %s storage",
-			instanceType, engineName, storageSizeGB, storageType)
+		billingDetail += " (" + strings.Join(defaultNotes, ", ") + ")"
 	}
-	billingDetail = fee.billingDetail(billingDetail)
+	billingDetail = fee.billingDetail(licenseDetail.withCaveat(billingDetail))
 
 	// Track defaults for metadata enrichment
 	var dt DefaultsTracker
@@ -1285,7 +1283,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		UnitPrice:     hourlyRate,
 		Currency:      currencyUSD,
 		BillingDetail: billingDetail,
-		Metadata:      dt.Metadata(),
+		Metadata:      markLicenseOffer(dt.Metadata(), rate.LicenseHourly > 0),
 		CostBreakdown: breakdown,
 	}
 

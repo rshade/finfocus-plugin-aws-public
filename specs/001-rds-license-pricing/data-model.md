@@ -95,9 +95,10 @@ unrecognized value names the field only; attributes are never logged.
 | Unbundled | bool | `unbundledLicensing == "TRUE"` (engine commit, for the recommendation guard) |
 | WindowsMultiplier | float64 | `windowslicensemultiplier`, 1 when absent or invalid (license commit) |
 
-The index becomes `rdsInstances map[string][]rdsInstanceVariant`, with the
-same `instanceType/databaseEngine` key. Each slice is sorted once, when
-parsing finishes: rank, then rate, then SKU. The eligibility rules do not
+The index becomes `rdsInstanceIndex map[string][]RDSInstanceVariant`, with
+the same `instanceType/databaseEngine` key. Selection scans the slice and
+keeps the most preferred match: rank, then an `InstanceUsage` row before
+its `UnusedBox` twin, then rate, then SKU. The eligibility rules do not
 change (research R4).
 
 ### RDSInstanceQuery (new, exported)

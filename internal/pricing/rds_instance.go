@@ -1,25 +1,48 @@
 package pricing
 
-import "cmp"
+import (
+	"cmp"
+	"strings"
+)
 
 // compareRDSInstanceVariants orders variants by default preference: rank,
-// then the lower hourly rate, then SKU, so selection never depends on the
-// order rows were parsed in.
+// then an InstanceUsage row before its UnusedBox twin, then the lower hourly
+// rate, then SKU, so selection never depends on the order rows were parsed in.
 func compareRDSInstanceVariants(a, b RDSInstanceVariant) int {
 	return cmp.Or(
 		cmp.Compare(a.Rank, b.Rank),
+		cmp.Compare(usageOrder(a), usageOrder(b)),
 		cmp.Compare(a.HourlyRate, b.HourlyRate),
 		cmp.Compare(a.SKU, b.SKU),
 	)
 }
 
+// usageOrder sorts InstanceUsage rows first.
+func usageOrder(v RDSInstanceVariant) int {
+	if v.InstanceUsage {
+		return 0
+	}
+	return 1
+}
+
+// isRDSInstanceUsage reports whether an RDS usage type is the instance-hour
+// charge ("InstanceUsage:db.m5.large"), after any region prefix ("EU-").
+func isRDSInstanceUsage(usageType string) bool {
+	return strings.HasPrefix(natGatewayUsage(usageType), "InstanceUsage:")
+}
+
 // SelectRDSInstanceRate returns the most preferred variant that matches the
 // query's Edition and LicenseModel filters. An empty filter matches any
-// variant. The order of variants does not matter.
+// variant. The order of variants does not matter. For an unbundled variant,
+// the license charge is resolved from fees, keyed by operation.
 //
 // It is exported so test doubles of PricingClient apply the same selection
 // rules as the real client.
-func SelectRDSInstanceRate(variants []RDSInstanceVariant, q RDSInstanceQuery) (RDSInstanceRate, bool) {
+func SelectRDSInstanceRate(
+	variants []RDSInstanceVariant,
+	q RDSInstanceQuery,
+	fees map[string]RDSLicenseFee,
+) (RDSInstanceRate, bool) {
 	var best *RDSInstanceVariant
 	for i := range variants {
 		v := &variants[i]
@@ -37,7 +60,7 @@ func SelectRDSInstanceRate(variants []RDSInstanceVariant, q RDSInstanceQuery) (R
 		return RDSInstanceRate{}, false
 	}
 	byol, models := rdsEditionAlternatives(variants, best.Edition)
-	return RDSInstanceRate{
+	rate := RDSInstanceRate{
 		HourlyRate:        best.HourlyRate,
 		VCPU:              best.VCPU,
 		Edition:           best.Edition,
@@ -45,7 +68,34 @@ func SelectRDSInstanceRate(variants []RDSInstanceVariant, q RDSInstanceQuery) (R
 		Unbundled:         best.Unbundled,
 		BYOLHourly:        byol,
 		AlternativeModels: models,
-	}, true
+		LicenseHourly:     0,
+		LicenseFee:        RDSLicenseFee{SQLServerPerVCPUHour: 0, WindowsPerVCPUHour: 0},
+		LicenseMissing:    false,
+	}
+	if best.Unbundled {
+		applyRDSLicenseFee(&rate, *best, fees)
+	}
+	return rate, true
+}
+
+// applyRDSLicenseFee adds the separately billed license of an unbundled
+// variant to rate. A missing rate for the variant's operation, or an unknown
+// vCPU count, sets LicenseMissing rather than pricing a partial license.
+func applyRDSLicenseFee(rate *RDSInstanceRate, v RDSInstanceVariant, fees map[string]RDSLicenseFee) {
+	fee, ok := fees[v.Operation]
+	if !ok || v.VCPU <= 0 {
+		rate.LicenseMissing = true
+		return
+	}
+	multiplier := v.WindowsMultiplier
+	if multiplier <= 0 {
+		multiplier = 1
+	}
+	rate.LicenseFee = RDSLicenseFee{
+		SQLServerPerVCPUHour: fee.SQLServerPerVCPUHour,
+		WindowsPerVCPUHour:   fee.WindowsPerVCPUHour * multiplier,
+	}
+	rate.LicenseHourly = float64(v.VCPU) * (rate.LicenseFee.SQLServerPerVCPUHour + rate.LicenseFee.WindowsPerVCPUHour)
 }
 
 // rdsEditionAlternatives returns, among the variants of one edition, the rate

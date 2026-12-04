@@ -96,6 +96,43 @@ func testRDSVariant(license, edition string, rate float64, vcpu int, unbundled b
 	}
 }
 
+// unbundledSQLServerVariants returns the seven SQL Server variants AWS sells
+// on an unbundled class: every edition and model at the same instance-only
+// rate, each with the operation that keys its license fee.
+func unbundledSQLServerVariants(rate float64, vcpu int) []pricing.RDSInstanceVariant {
+	variant := func(license, edition, operation string) pricing.RDSInstanceVariant {
+		v := testRDSVariant(license, edition, rate, vcpu, true)
+		v.Operation = operation
+		v.WindowsMultiplier = 1
+		return v
+	}
+	return []pricing.RDSInstanceVariant{
+		variant(testLI, "Standard", "CreateDBInstance:0012"),
+		variant(testLI, "Enterprise", "CreateDBInstance:0015"),
+		variant(testLI, "Web", "CreateDBInstance:0011"),
+		variant(testBYOM, "Standard", "CreateDBInstance:0052"),
+		variant(testBYOM, "Enterprise", "CreateDBInstance:0053"),
+		variant(testBYOM, "Standard Developer", "CreateDBInstance:0050"),
+		variant(testBYOM, "Enterprise Developer", "CreateDBInstance:0051"),
+	}
+}
+
+// rdsUSEast1LicenseFees returns the us-east-1 AmazonRDSOCPULicenseFees rates
+// (2026-11-20) by operation: SQL Server Enterprise, Standard, and Web, and the
+// Windows fee every unbundled row pays.
+func rdsUSEast1LicenseFees() map[string]pricing.RDSLicenseFee {
+	const windows = 0.046
+	return map[string]pricing.RDSLicenseFee{
+		"CreateDBInstance:0015": {SQLServerPerVCPUHour: 0.375, WindowsPerVCPUHour: windows},
+		"CreateDBInstance:0012": {SQLServerPerVCPUHour: 0.12, WindowsPerVCPUHour: windows},
+		"CreateDBInstance:0011": {SQLServerPerVCPUHour: 0.017, WindowsPerVCPUHour: windows},
+		"CreateDBInstance:0050": {WindowsPerVCPUHour: windows},
+		"CreateDBInstance:0051": {WindowsPerVCPUHour: windows},
+		"CreateDBInstance:0052": {WindowsPerVCPUHour: windows},
+		"CreateDBInstance:0053": {WindowsPerVCPUHour: windows},
+	}
+}
+
 // rdsUSEast1Variants returns Oracle, SQL Server, and Db2 variants with the
 // us-east-1 Price List rates (2026-12-02) for the classes the tests use.
 func rdsUSEast1Variants() map[string][]pricing.RDSInstanceVariant {
@@ -126,15 +163,9 @@ func rdsUSEast1Variants() map[string][]pricing.RDSInstanceVariant {
 			testRDSVariant(testLI, "Web", 0.54, 4, false),
 			testRDSVariant(testBYOM, "Enterprise Developer", 0.6, 4, false),
 		},
-		"db.m7i.xlarge/SQL Server": {
-			testRDSVariant(testLI, "Standard", 0.356, 4, true),
-			testRDSVariant(testLI, "Enterprise", 0.356, 4, true),
-			testRDSVariant(testLI, "Web", 0.356, 4, true),
-			testRDSVariant(testBYOM, "Standard", 0.356, 4, true),
-			testRDSVariant(testBYOM, "Enterprise", 0.356, 4, true),
-			testRDSVariant(testBYOM, "Standard Developer", 0.356, 4, true),
-			testRDSVariant(testBYOM, "Enterprise Developer", 0.356, 4, true),
-		},
+		"db.m7i.xlarge/SQL Server":  unbundledSQLServerVariants(0.356, 4),
+		"db.m7i.2xlarge/SQL Server": unbundledSQLServerVariants(0.712, 4),
+		"db.m7i.large/SQL Server":   unbundledSQLServerVariants(0.178, 2),
 		"db.m5.large/Db2": {
 			testRDSVariant(testBYOL, "Standard", 0.178, 2, false),
 			testRDSVariant(testMkt, "Standard", 0.178, 2, false),
@@ -149,6 +180,7 @@ func rdsUSEast1Variants() map[string][]pricing.RDSInstanceVariant {
 func newRDSLicensePlugin() (*AWSPublicPlugin, *mockPricingClient) {
 	mock := newMockPricingClient("us-east-1", "USD")
 	mock.rdsVariants = rdsUSEast1Variants()
+	mock.rdsLicenseFees = rdsUSEast1LicenseFees()
 	mock.rdsInstancePrices["db.m5.large/MySQL"] = 0.171
 	mock.rdsInstancePrices["db.r5.large/MySQL"] = 0.24
 	mock.rdsInstancePrices["db.m6i.xlarge/MySQL"] = 0.342
@@ -272,7 +304,8 @@ func TestEstimateRDS_EngineEditions(t *testing.T) {
 // TestRDSEntryPointsAgree verifies that GetPricingSpec and GetActualCost price
 // an RDS instance from the same rate as GetProjectedCost (issue #511, User
 // Story 4): rate_per_unit equals unit_price, and 730 hours of actual cost
-// equal cost_per_month.
+// equal cost_per_month. The cases cover each story: editions, declared
+// license models, and the unbundled SQL Server license.
 func TestRDSEntryPointsAgree(t *testing.T) {
 	plugin, _ := newRDSLicensePlugin()
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -285,9 +318,14 @@ func TestRDSEntryPointsAgree(t *testing.T) {
 		{"db.m5.large", map[string]string{"engine": "oracle-se2"}},
 		{"db.t3.xlarge", map[string]string{"engine": "sqlserver-ex"}},
 		{"db.m5.large", map[string]string{"engine": "mysql"}},
+		{"db.m5.large", map[string]string{"engine": "oracle-se2", "licenseModel": "bring-your-own-license"}},
+		{"db.m7i.2xlarge", map[string]string{"engine": "sqlserver-se"}},
+		{"db.m7i.2xlarge", map[string]string{"engine": "sqlserver-se", "licenseModel": "bring-your-own-media"}},
+		{"db.m7i.2xlarge", map[string]string{"engine": "sqlserver-dev-ee"}},
+		{"db.m7i.large", map[string]string{"engine": "sqlserver-web"}},
 	}
 	for _, tc := range cases {
-		name := tc.sku + "/" + tc.tags["engine"]
+		name := tc.sku + "/" + tc.tags["engine"] + "/" + tc.tags["licenseModel"]
 		t.Run(name, func(t *testing.T) {
 			resource := rdsTestResource(tc.sku, tc.tags)
 			projected, err := plugin.GetProjectedCost(t.Context(), &pbc.GetProjectedCostRequest{Resource: resource})
@@ -341,8 +379,8 @@ func rdsRecommendations(
 // that depend on the engine (issue #511):
 //   - output keeps the lower-case engine family;
 //   - the Graviton alternative line stays in a MySQL generation upgrade;
-//   - a bundled-to-unbundled SQL Server upgrade is skipped, because the
-//     unbundled rate excludes the license and the savings would be false;
+//   - a bundled-to-unbundled SQL Server upgrade compares full rates, license
+//     included, and is skipped when the target's license rate is missing;
 //   - Aurora and other engines the plugin does not price get none.
 func TestGetRecommendations_RDS_EngineFamilies(t *testing.T) {
 	plugin, mock := newRDSLicensePlugin()
@@ -369,7 +407,21 @@ func TestGetRecommendations_RDS_EngineFamilies(t *testing.T) {
 		}
 	})
 
-	t.Run("sql server bundled to unbundled is skipped", func(t *testing.T) {
+	t.Run("sql server bundled to unbundled compares full rates", func(t *testing.T) {
+		// db.m6i.xlarge Standard includes the license at 1.224/hr. db.m7i.xlarge
+		// is 0.356/hr plus 4 vCPU x (0.12 + 0.046) = 1.020/hr.
+		recs := rdsRecommendations(t, plugin, "db.m6i.xlarge", map[string]string{"engine": "sqlserver-se"})
+		if len(recs) != 1 || !approxEqual(recs[0].GetImpact().GetEstimatedSavings(), 148.92) {
+			t.Fatalf("recommendations = %v, want one upgrade saving 148.92", recs)
+		}
+		if got := recs[0].GetModify().GetRecommendedConfig()["engine"]; got != "sqlserver" {
+			t.Errorf("recommended engine = %q, want sqlserver", got)
+		}
+	})
+
+	t.Run("sql server target with no license rate is skipped", func(t *testing.T) {
+		mock.rdsLicenseFees = nil
+		defer func() { mock.rdsLicenseFees = rdsUSEast1LicenseFees() }()
 		recs := rdsRecommendations(t, plugin, "db.m6i.xlarge", map[string]string{"engine": "sqlserver-se"})
 		if len(recs) != 0 {
 			t.Errorf("got %d recommendations, want none: %v", len(recs), recs)
@@ -682,5 +734,160 @@ func TestEstimateRDS_LicenseModelFromTerraform(t *testing.T) {
 	resp := projected(t, plugin, resource)
 	if !approxEqual(resp.GetUnitPrice(), 0.171) {
 		t.Errorf("unit_price = %v, want 0.171 (Oracle Standard Two BYOL)", resp.GetUnitPrice())
+	}
+}
+
+// TestEstimateRDS_UnbundledSQLServerLicense verifies the SQL Server license on
+// unbundled classes (issue #511, User Story 3): unit_price is the instance
+// rate plus vCPU x (SQL Server + Windows), and cost_breakdown splits it.
+func TestEstimateRDS_UnbundledSQLServerLicense(t *testing.T) {
+	plugin, _ := newRDSLicensePlugin()
+	cases := []struct {
+		name, sku, engine, model string
+		wantRate                 float64
+		wantDetail               string
+		wantBreakdown            map[string]float64
+	}{
+		{"standard", "db.m7i.2xlarge", "sqlserver-se", "", 1.376,
+			"RDS db.m7i.2xlarge SQL Server Standard (License included), 730 hrs/month + 20GB gp2 storage " +
+				"+ SQL Server and Windows license, 4 vCPU x $0.1660/vCPU-hr (license model defaulted to " +
+				"License included, storage type defaulted, size defaulted to 20GB)",
+			map[string]float64{"compute": 519.76, "license": 484.72, "storage": 2.3}},
+		{"enterprise", "db.m7i.2xlarge", "sqlserver-ee", "", 2.396,
+			"RDS db.m7i.2xlarge SQL Server Enterprise (License included), 730 hrs/month + 20GB gp2 storage " +
+				"+ SQL Server and Windows license, 4 vCPU x $0.4210/vCPU-hr (license model defaulted to " +
+				"License included, storage type defaulted, size defaulted to 20GB)",
+			map[string]float64{"compute": 519.76, "license": 1229.32, "storage": 2.3}},
+		{"bring your own media pays Windows only", "db.m7i.2xlarge", "sqlserver-se", "bring-your-own-media", 0.896,
+			"RDS db.m7i.2xlarge SQL Server Standard (Bring your own media), 730 hrs/month + 20GB gp2 storage " +
+				"+ Windows license, 4 vCPU x $0.0460/vCPU-hr (storage type defaulted, size defaulted to 20GB)",
+			map[string]float64{"compute": 519.76, "license": 134.32, "storage": 2.3}},
+		{"developer edition pays Windows only", "db.m7i.2xlarge", "sqlserver-dev-ee", "", 0.896,
+			"RDS db.m7i.2xlarge SQL Server Enterprise Developer (Bring your own media), 730 hrs/month " +
+				"+ 20GB gp2 storage + Windows license, 4 vCPU x $0.0460/vCPU-hr (storage type defaulted, " +
+				"size defaulted to 20GB)",
+			map[string]float64{"compute": 519.76, "license": 134.32, "storage": 2.3}},
+		{"under 4 vCPU", "db.m7i.large", "sqlserver-se", "", 0.510,
+			"RDS db.m7i.large SQL Server Standard (License included), 730 hrs/month + 20GB gp2 storage " +
+				"+ SQL Server and Windows license, 2 vCPU x $0.1660/vCPU-hr (license model defaulted to " +
+				"License included, storage type defaulted, size defaulted to 20GB) " +
+				"(Microsoft 4-vCPU SQL Server license minimum may apply)",
+			map[string]float64{"compute": 129.94, "license": 242.36, "storage": 2.3}},
+		{"bundled class adds nothing", "db.m6i.xlarge", "sqlserver-se", "", 1.224,
+			"RDS db.m6i.xlarge SQL Server Standard (License included), 730 hrs/month + 20GB gp2 storage " +
+				"(storage type defaulted, size defaulted to 20GB)", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tags := map[string]string{"engine": tc.engine}
+			if tc.model != "" {
+				tags["licenseModel"] = tc.model
+			}
+			resp := projected(t, plugin, rdsTestResource(tc.sku, tags))
+			if !approxEqual(resp.GetUnitPrice(), tc.wantRate) {
+				t.Errorf("unit_price = %v, want %v", resp.GetUnitPrice(), tc.wantRate)
+			}
+			if resp.GetBillingDetail() != tc.wantDetail {
+				t.Errorf("billing_detail = %q\nwant %q", resp.GetBillingDetail(), tc.wantDetail)
+			}
+			assertBreakdown(t, resp, tc.wantBreakdown)
+		})
+	}
+}
+
+// TestEstimateRDS_UnbundledLicenseMissing verifies that an unbundled SQL
+// Server class whose license rate is missing is priced instance-only and says
+// so, instead of quoting a compute-only rate as license included (FR-011).
+func TestEstimateRDS_UnbundledLicenseMissing(t *testing.T) {
+	plugin, mock := newRDSLicensePlugin()
+	mock.rdsLicenseFees = nil
+	resource := rdsTestResource("db.m7i.2xlarge", map[string]string{"engine": "sqlserver-se"})
+
+	resp := projected(t, plugin, resource)
+	const wantDetail = "RDS db.m7i.2xlarge SQL Server Standard (License included), 730 hrs/month + 20GB gp2 storage " +
+		"(license model defaulted to License included, storage type defaulted, size defaulted to 20GB) " +
+		"(SQL Server license billed separately on this instance class; not included)"
+	if !approxEqual(resp.GetUnitPrice(), 0.712) || resp.GetBillingDetail() != wantDetail {
+		t.Errorf("GetProjectedCost = %v, %q\nwant 0.712, %q", resp.GetUnitPrice(), resp.GetBillingDetail(), wantDetail)
+	}
+	assertBreakdown(t, resp, nil)
+
+	spec, err := plugin.GetPricingSpec(t.Context(), &pbc.GetPricingSpecRequest{Resource: resource})
+	if err != nil {
+		t.Fatalf("GetPricingSpec: %v", err)
+	}
+	const wantLine = "SQL Server license billed separately on this instance class; not included"
+	if !approxEqual(spec.GetSpec().GetRatePerUnit(), 0.712) ||
+		!slices.Contains(spec.GetSpec().GetAssumptions(), wantLine) {
+		t.Errorf("GetPricingSpec = %v, %q; want 0.712 and %q",
+			spec.GetSpec().GetRatePerUnit(), spec.GetSpec().GetAssumptions(), wantLine)
+	}
+}
+
+// TestRDSPricingSpec_UnbundledLicense verifies that the pricing spec rate
+// includes the unbundled license and an assumption states it.
+func TestRDSPricingSpec_UnbundledLicense(t *testing.T) {
+	plugin, _ := newRDSLicensePlugin()
+	spec, err := plugin.GetPricingSpec(t.Context(), &pbc.GetPricingSpecRequest{
+		Resource: rdsTestResource("db.m7i.2xlarge", map[string]string{"engine": "sqlserver-se"}),
+	})
+	if err != nil {
+		t.Fatalf("GetPricingSpec: %v", err)
+	}
+	const wantLine = "Includes SQL Server and Windows license: $0.6640/hr (4 vCPU)"
+	if !approxEqual(spec.GetSpec().GetRatePerUnit(), 1.376) ||
+		!slices.Contains(spec.GetSpec().GetAssumptions(), wantLine) {
+		t.Errorf("GetPricingSpec = %v, %q; want 1.376 and %q",
+			spec.GetSpec().GetRatePerUnit(), spec.GetSpec().GetAssumptions(), wantLine)
+	}
+}
+
+// TestRDSLicenseFreshness verifies that a response priced with the license
+// offer reports the older of the RDS and license publication dates, and a
+// bundled class reports the RDS date (FR-018). GetPluginInfo metadata lists
+// pricing_version.rdslicense.
+func TestRDSLicenseFreshness(t *testing.T) {
+	plugin, mock := newRDSLicensePlugin()
+	rdsMeta := pricing.PricingMetadata{PublicationDate: "2026-12-02T14:22:57Z", Version: "20261202142257"}
+	licenseMeta := pricing.PricingMetadata{PublicationDate: "2026-11-20T22:40:14Z", Version: "20261120224014"}
+	mock.pricingMeta = map[string]pricing.PricingMetadata{
+		pricing.ServiceRDS:        rdsMeta,
+		pricing.ServiceRDSLicense: licenseMeta,
+	}
+
+	for _, tc := range []struct {
+		sku       string
+		wantAsOf  string
+		wantVerOf string
+	}{
+		{"db.m7i.2xlarge", licenseMeta.PublicationDate, licenseMeta.Version},
+		{"db.m6i.xlarge", rdsMeta.PublicationDate, rdsMeta.Version},
+	} {
+		resource := rdsTestResource(tc.sku, map[string]string{"engine": "sqlserver-se"})
+		resp := projected(t, plugin, resource)
+		meta := resp.GetMetadata()
+		if meta["pricing_as_of"] != tc.wantAsOf || meta["pricing_version"] != tc.wantVerOf {
+			t.Errorf("%s projected metadata = %v, want pricing_as_of %s, version %s",
+				tc.sku, meta, tc.wantAsOf, tc.wantVerOf)
+		}
+		if _, leaked := meta[metadataKeyLicenseOffer]; leaked {
+			t.Errorf("%s projected metadata leaks %q: %v", tc.sku, metadataKeyLicenseOffer, meta)
+		}
+		spec, err := plugin.GetPricingSpec(t.Context(), &pbc.GetPricingSpecRequest{Resource: resource})
+		if err != nil {
+			t.Fatalf("GetPricingSpec: %v", err)
+		}
+		specMeta := spec.GetSpec().GetPluginMetadata()
+		if specMeta["pricing_as_of"] != tc.wantAsOf {
+			t.Errorf("%s spec metadata = %v, want pricing_as_of %s", tc.sku, specMeta, tc.wantAsOf)
+		}
+		if _, leaked := specMeta[metadataKeyLicenseOffer]; leaked {
+			t.Errorf("%s spec metadata leaks %q: %v", tc.sku, metadataKeyLicenseOffer, specMeta)
+		}
+	}
+
+	info := PricingInfoMetadata(mock, nil)
+	if info["pricing_version.rdslicense"] != licenseMeta.Version {
+		t.Errorf("plugin info metadata = %v, want pricing_version.rdslicense %s", info, licenseMeta.Version)
 	}
 }

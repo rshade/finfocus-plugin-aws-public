@@ -65,7 +65,7 @@ func buildPriceList(t *testing.T, offerCode string, skus []fixtureSKU) []byte {
 // defaultRDSRate returns the hourly rate a query with no edition or license
 // model filter selects for an index key ("class/engine"), or 0.
 func defaultRDSRate(c *Client, key string) float64 {
-	rate, _ := SelectRDSInstanceRate(c.rdsInstanceIndex[key], RDSInstanceQuery{})
+	rate, _ := SelectRDSInstanceRate(c.rdsInstanceIndex[key], RDSInstanceQuery{}, c.rdsLicenseFees)
 	return rate.HourlyRate
 }
 
@@ -79,6 +79,7 @@ func newParserTestClient() *Client {
 		elasticacheIndex: make(map[string]elasticacheInstancePrice),
 
 		rdsExtendedSupportIndex:         make(map[string]float64),
+		rdsLicenseFees:                  make(map[string]RDSLicenseFee),
 		elasticacheExtendedSupportIndex: make(map[string]float64),
 	}
 }

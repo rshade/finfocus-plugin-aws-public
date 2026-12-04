@@ -209,7 +209,7 @@ func TestSelectRDSInstanceRate_TieBreak(t *testing.T) {
 	a := RDSInstanceVariant{Edition: "Enterprise", Rank: 7, HourlyRate: 0.171, SKU: "A"}
 	b := RDSInstanceVariant{Edition: "Standard Two", Rank: 7, HourlyRate: 0.171, SKU: "B"}
 	for _, variants := range [][]RDSInstanceVariant{{a, b}, {b, a}} {
-		got, found := SelectRDSInstanceRate(variants, RDSInstanceQuery{})
+		got, found := SelectRDSInstanceRate(variants, RDSInstanceQuery{}, nil)
 		if !found || got.Edition != "Enterprise" {
 			t.Errorf("SelectRDSInstanceRate(%v) = %+v, want SKU A (Enterprise)", variants, got)
 		}
@@ -258,8 +258,41 @@ func TestSelectRDSInstanceRate_AlternativesWithinEdition(t *testing.T) {
 		{LicenseModel: "License included", Edition: "Enterprise", Rank: 1, HourlyRate: 2.336, SKU: "EE"},
 		{LicenseModel: "Bring your own media", Edition: "Enterprise Developer", Rank: 7, HourlyRate: 0.6, SKU: "DEV"},
 	}
-	got, found := SelectRDSInstanceRate(variants, RDSInstanceQuery{})
+	got, found := SelectRDSInstanceRate(variants, RDSInstanceQuery{}, nil)
 	if !found || got.Edition != "Standard" || got.AlternativeModels != 1 {
 		t.Errorf("SelectRDSInstanceRate = %+v (found %v), want Standard with 1 model", got, found)
+	}
+}
+
+// TestSelectRDSInstanceRate_PrefersInstanceUsage verifies that an
+// InstanceUsage row beats its UnusedBox twin regardless of SKU or rate, with
+// or without a region prefix on the usage type ("EU-InstanceUsage:").
+func TestSelectRDSInstanceRate_PrefersInstanceUsage(t *testing.T) {
+	unused := RDSInstanceVariant{Edition: "Standard", Rank: 0, HourlyRate: 0.1, SKU: "A", InstanceUsage: false}
+	used := RDSInstanceVariant{
+		Edition:       "Standard",
+		Rank:          0,
+		HourlyRate:    0.2,
+		SKU:           "B",
+		InstanceUsage: true,
+		Unbundled:     true,
+	}
+	for _, variants := range [][]RDSInstanceVariant{{unused, used}, {used, unused}} {
+		got, found := SelectRDSInstanceRate(variants, RDSInstanceQuery{}, nil)
+		if !found || !got.Unbundled {
+			t.Errorf("SelectRDSInstanceRate(%v) = %+v, want the InstanceUsage row", variants, got)
+		}
+	}
+
+	for usage, want := range map[string]bool{
+		"InstanceUsage:db.m5.large":      true,
+		"EU-InstanceUsage:db.m5.large":   true,
+		"UGW1-InstanceUsage:db.m5.large": true,
+		"UnusedBox:db.m5.large":          false,
+		"EU-UnusedBox:db.m5.large":       false,
+	} {
+		if got := isRDSInstanceUsage(usage); got != want {
+			t.Errorf("isRDSInstanceUsage(%q) = %v, want %v", usage, got, want)
+		}
 	}
 }
