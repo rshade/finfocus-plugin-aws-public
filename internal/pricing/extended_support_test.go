@@ -181,9 +181,11 @@ func TestRDSExtendedSupportRate_MatchesMajorVersion(t *testing.T) {
 //
 // The usage type carries a region prefix in every region, us-east-1
 // included ("USE1-", "UGW1-"). Outposts rows and rows with an unknown
-// year_number are skipped.
+// year_number are skipped. The Outposts row is priced below the in-region row
+// so that, because colliding rows keep the lower rate, dropping the location
+// check makes this test fail.
 func TestParseElastiCachePricing_IndexesExtendedSupport(t *testing.T) {
-	outpost := cacheExtendedSupportRow("OUT", "USE1-ExtendedSupportYr3-NodeUsage:cache.m6g.large", "Yr3", "0.50")
+	outpost := cacheExtendedSupportRow("OUT", "USE1-ExtendedSupportYr3-NodeUsage:cache.m6g.large", "Yr3", "0.10")
 	outpost.attrs["locationType"] = "AWS Outposts"
 	raw := buildPriceList(t, "AmazonElastiCache", []fixtureSKU{
 		cacheNode("STD", "AWS Region", "NodeUsage:cache.m6g.large", "0.149"),
