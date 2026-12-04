@@ -10,8 +10,9 @@ import (
 
 // TestEmbeddedData_UnbundledLicenseCoverage verifies that every License
 // included SQL Server row that bills its license separately
-// (unbundledLicensing TRUE) has a license rate for its operation in the
-// embedded AmazonRDSOCPULicenseFees offer (issue #511, FR-019).
+// (unbundledLicensing TRUE) has both a SQL Server and a Windows license rate
+// for its operation in the embedded AmazonRDSOCPULicenseFees offer (issue
+// #511, FR-019).
 //
 // A gap would quote the instance-only rate with a "not included" note. That
 // is honest but understates the bill, so a new operation in either offer
@@ -31,8 +32,10 @@ func TestEmbeddedData_UnbundledLicenseCoverage(t *testing.T) {
 				continue
 			}
 			checked++
-			if fee, ok := c.rdsLicenseFees[v.Operation]; !ok || fee.SQLServerPerVCPUHour <= 0 {
-				t.Errorf("%s %s (%s): no SQL Server license rate for operation %q", key, v.Edition, v.SKU, v.Operation)
+			if fee, ok := c.rdsLicenseFees[v.Operation]; !ok || fee.SQLServerPerVCPUHour <= 0 ||
+				fee.WindowsPerVCPUHour <= 0 {
+				t.Errorf("%s %s (%s): no SQL Server and Windows license rates for operation %q",
+					key, v.Edition, v.SKU, v.Operation)
 			}
 		}
 	}

@@ -441,6 +441,20 @@ func TestGetRecommendations_RDS_EngineFamilies(t *testing.T) {
 		}
 	})
 
+	t.Run("target keeps the edition selected for an engine without one", func(t *testing.T) {
+		// "sqlserver" names no edition, so db.m5.large defaults to Standard.
+		// db.m6i.large sells only the cheaper Web edition here; querying the
+		// target without the current edition would price Standard against Web.
+		mock.rdsVariants["db.m6i.large/SQL Server"] = []pricing.RDSInstanceVariant{
+			testRDSVariant(testLI, "Web", 0.3, 2, false),
+		}
+		defer delete(mock.rdsVariants, "db.m6i.large/SQL Server")
+		recs := rdsRecommendations(t, plugin, "db.m5.large", map[string]string{"engine": "sqlserver"})
+		if len(recs) != 0 {
+			t.Errorf("got %d recommendations, want none: %v", len(recs), recs)
+		}
+	})
+
 	t.Run("aurora is skipped", func(t *testing.T) {
 		recs := rdsRecommendations(t, plugin, "db.m5.large", map[string]string{"engine": "aurora-mysql"})
 		if len(recs) != 0 {

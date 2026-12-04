@@ -684,8 +684,8 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
   `cost_breakdown.license` holds it, and `billing_detail` adds
   `+ SQL Server and Windows license, <n> vCPU x $<rate>/vCPU-hr`. Under 4
   vCPUs it ends with `(Microsoft 4-vCPU SQL Server license minimum may
-  apply)`. With no rate for the operation (`LicenseMissing`), the
-  instance-only rate is used and the detail ends with `(SQL Server license
+  apply)`. With no fee for the operation, no Windows rate in it, or no
+  vCPU count (`LicenseMissing`), the instance-only rate is used and the detail ends with `(SQL Server license
   billed separately on this instance class; not included)`. GovCloud
   publishes no Developer edition rows, so those estimates take that note
 - AWS repeats most RDS rows with usage type `UnusedBox:` at the same rate
@@ -696,7 +696,8 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
   and license `pricing_as_of` dates. `estimateRDS` and `rdsPricingSpec` mark
   it with the transient `license_offer` metadata key, which the freshness
   stamp removes. `TestEmbeddedData_UnbundledLicenseCoverage` fails when a
-  License included unbundled row has no SQL Server rate
+  License included unbundled row lacks a SQL Server or Windows rate. On a
+  duplicate license row the lower rate wins
 - `cost_per_month`: (hourly_rate × 730) + (storage_rate × size_GB), plus the
   extended support fee when priced (see below). `hourly_rate` includes the
   unbundled SQL Server license

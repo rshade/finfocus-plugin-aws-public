@@ -40,6 +40,8 @@ func rdsLicenseFixture(t *testing.T) []byte {
 		licenseFee("WIN-WEB", "WindowsOSLicenseUsage", "CreateDBInstance:0011", vcpuHour, "0.046"),
 		licenseFee("WIN-SE-BYOM", "WindowsOSLicenseUsage", "CreateDBInstance:0052", vcpuHour, "0.046"),
 		licenseFee("WIN-EE-DEV", "WindowsOSLicenseUsage", "CreateDBInstance:0051", vcpuHour, "0.046"),
+		// An operation with a SQL Server rate but no Windows rate.
+		licenseFee("SQL-NO-WIN", "SQLServerLicenseUsage", "CreateDBInstance:0013", vcpuHour, "0.12"),
 	})
 }
 
@@ -48,14 +50,15 @@ func rdsLicenseFixture(t *testing.T) []byte {
 // removed from the usage type (eu-west-1 "EU-", GovCloud "UGW1-").
 //
 // Rows with another unit, a zero rate, or no operation are skipped. Two rows
-// for the same operation and usage keep the higher rate, so an estimate never
-// drops a license charge because of map order.
+// for the same operation and usage keep the lower rate (data model), so the
+// result never depends on map order.
 func TestParseRDSLicensePricing(t *testing.T) {
 	const vcpuHour = "vCPU-Hour"
 	raw := buildPriceList(t, "AmazonRDSOCPULicenseFees", []fixtureSKU{
 		licenseFee("SQL-SE", "SQLServerLicenseUsage", "CreateDBInstance:0012", vcpuHour, "0.12"),
 		licenseFee("WIN-SE-EU", "EU-WindowsOSLicenseUsage", "CreateDBInstance:0012", vcpuHour, "0.046"),
 		licenseFee("SQL-EE-GOV", "UGW1-SQLServerLicenseUsage", "CreateDBInstance:0015", vcpuHour, "0.375"),
+		licenseFee("SQL-EE-LOW", "SQLServerLicenseUsage", "CreateDBInstance:0015", vcpuHour, "0.3"),
 		licenseFee("WIN-DEV", "WindowsOSLicenseUsage", "CreateDBInstance:0050", vcpuHour, "0.046"),
 		licenseFee("WIN-BYOM-LOW", "WindowsOSLicenseUsage", "CreateDBInstance:0052", vcpuHour, "0.046"),
 		licenseFee("WIN-BYOM-HIGH", "WindowsOSLicenseUsage", "CreateDBInstance:0052", vcpuHour, "0.05"),
@@ -66,9 +69,9 @@ func TestParseRDSLicensePricing(t *testing.T) {
 	})
 	want := map[string]RDSLicenseFee{
 		"CreateDBInstance:0012": {SQLServerPerVCPUHour: 0.12, WindowsPerVCPUHour: 0.046},
-		"CreateDBInstance:0015": {SQLServerPerVCPUHour: 0.375},
+		"CreateDBInstance:0015": {SQLServerPerVCPUHour: 0.3},
 		"CreateDBInstance:0050": {WindowsPerVCPUHour: 0.046},
-		"CreateDBInstance:0052": {WindowsPerVCPUHour: 0.05},
+		"CreateDBInstance:0052": {WindowsPerVCPUHour: 0.046},
 	}
 
 	for i := range parseRepetitions {
@@ -89,8 +92,9 @@ func TestParseRDSLicensePricing(t *testing.T) {
 // or a third of the unbundled classes in us-east-1 would lose their license.
 //
 // Rates are the us-east-1 db.m7i.2xlarge rows (4 vCPU, 0.712/hr). A bundled
-// row gets no fee, and an operation the offer does not list sets
-// LicenseMissing instead of pricing the instance as license included.
+// row gets no fee. An operation the offer does not list, a fee with no
+// Windows rate, or a row with no vCPU count sets LicenseMissing instead of
+// pricing the instance as license included.
 func TestRDSInstancePrice_UnbundledLicense(t *testing.T) {
 	li, byom := RDSLicenseIncluded, RDSLicenseBYOM
 	unbundled := func(sku, edition, license, operation, multiplier string) fixtureSKU {
@@ -113,6 +117,19 @@ func TestRDSInstancePrice_UnbundledLicense(t *testing.T) {
 		unbundled("SE-BYOM", "Standard", byom, "CreateDBInstance:0052", "1"),
 		unbundled("EE-DEV", "Enterprise Developer", byom, "CreateDBInstance:0051", ""),
 		unbundled("EX", "Express", li, "CreateDBInstance:0099", "1"),
+		// The license is reported missing, never silently zero, for an
+		// unbundled row with no vCPU count and for an operation whose fee has
+		// no Windows rate.
+		dbInstance("NO-WIN", "SQL Server", map[string]string{
+			"instanceType": "db.m7i.8xlarge", "usagetype": "InstanceUsage:db.m7i.8xlarge", "vcpu": "16",
+			"databaseEdition": "Standard", "licenseModel": li, "operation": "CreateDBInstance:0013",
+			"unbundledLicensing": "TRUE",
+		}, "2.848"),
+		dbInstance("NO-VCPU", "SQL Server", map[string]string{
+			"instanceType": "db.m7i.4xlarge", "usagetype": "InstanceUsage:db.m7i.4xlarge",
+			"databaseEdition": "Standard", "licenseModel": li, "operation": "CreateDBInstance:0012",
+			"unbundledLicensing": "TRUE",
+		}, "1.424"),
 		dbInstance("M6I-SE", "SQL Server", map[string]string{
 			"instanceType": "db.m6i.xlarge", "usagetype": "InstanceUsage:db.m6i.xlarge", "vcpu": "4",
 			"databaseEdition": "Standard", "licenseModel": li, "operation": "CreateDBInstance:0012",
@@ -145,6 +162,13 @@ func TestRDSInstancePrice_UnbundledLicense(t *testing.T) {
 			(got.LicenseFee.SQLServerPerVCPUHour > 0) != tc.wantSQLServer || got.LicenseMissing != tc.wantMissing {
 			t.Errorf("%s: got %+v (found %v), want LicenseHourly %v, SQL Server fee %v, missing %v",
 				tc.name, got, found, tc.wantLicense, tc.wantSQLServer, tc.wantMissing)
+		}
+	}
+
+	for class, why := range map[string]string{"db.m7i.4xlarge": "no vCPU", "db.m7i.8xlarge": "no Windows rate"} {
+		got, found := c.RDSInstancePrice(RDSInstanceQuery{InstanceType: class, Engine: "SQL Server"})
+		if !found || got.LicenseHourly != 0 || !got.LicenseMissing {
+			t.Errorf("unbundled row with %s: got %+v (found %v), want LicenseMissing", why, got, found)
 		}
 	}
 

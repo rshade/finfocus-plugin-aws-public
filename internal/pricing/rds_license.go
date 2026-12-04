@@ -22,8 +22,8 @@ const (
 // Usage types are matched after the region prefix ("EU-", "UGW1-") is
 // removed. Rows without an operation, with another unit, or with a
 // non-positive rate are skipped. When two rows give the same operation and
-// usage type, the higher rate is kept, so map order never lowers an
-// estimate. Returns the detected region and any parsing error.
+// usage type, the lower rate is kept, so the result never depends on map
+// order. Returns the detected region and any parsing error.
 func (c *Client) parseRDSLicensePricing(data []byte) (string, error) {
 	var pricing awsPricing
 	if err := json.Unmarshal(data, &pricing); err != nil {
@@ -50,13 +50,22 @@ func (c *Client) parseRDSLicensePricing(data []byte) (string, error) {
 		}
 		fee := c.rdsLicenseFees[operation]
 		if usage == usageRDSSQLServerLicense {
-			fee.SQLServerPerVCPUHour = max(fee.SQLServerPerVCPUHour, rate)
+			fee.SQLServerPerVCPUHour = lowerPositive(fee.SQLServerPerVCPUHour, rate)
 		} else {
-			fee.WindowsPerVCPUHour = max(fee.WindowsPerVCPUHour, rate)
+			fee.WindowsPerVCPUHour = lowerPositive(fee.WindowsPerVCPUHour, rate)
 		}
 		c.rdsLicenseFees[operation] = fee
 	}
 	return region, nil
+}
+
+// lowerPositive returns the lower of a rate already indexed and a new one,
+// where 0 means "not indexed yet".
+func lowerPositive(current, rate float64) float64 {
+	if current <= 0 {
+		return rate
+	}
+	return min(current, rate)
 }
 
 // windowsLicenseMultiplier parses an RDS row's windowslicensemultiplier. An

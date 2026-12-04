@@ -79,11 +79,12 @@ func SelectRDSInstanceRate(
 }
 
 // applyRDSLicenseFee adds the separately billed license of an unbundled
-// variant to rate. A missing rate for the variant's operation, or an unknown
-// vCPU count, sets LicenseMissing rather than pricing a partial license.
+// variant to rate. No fee entry for the variant's operation, an entry with no
+// Windows rate (every unbundled row pays Windows), or an unknown vCPU count
+// sets LicenseMissing rather than pricing a partial license.
 func applyRDSLicenseFee(rate *RDSInstanceRate, v RDSInstanceVariant, fees map[string]RDSLicenseFee) {
 	fee, ok := fees[v.Operation]
-	if !ok || v.VCPU <= 0 {
+	if !ok || v.VCPU <= 0 || fee.WindowsPerVCPUHour <= 0 {
 		rate.LicenseMissing = true
 		return
 	}
