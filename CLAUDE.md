@@ -575,7 +575,10 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
 - `resource_type`: "ebs"
 - `sku`: Volume type (e.g., "gp2", "gp3", "io1", "io2")
 - Size: `size`, then `volume_size`, on attributes or tags. The attribute value wins when the key is in both. Default 8 GB when missing.
-- `unit_price`: Rate per GB-month from pricing data
+- `unit_price`: Rate per GB-month from pricing data. Only the regional,
+  Single-AZ, first-tier Storage SKU is indexed, and the lower rate wins a
+  collision. AWS lists io2 and io2a storage in `GB-month` and every other
+  type in `GB-Mo`; `isGBMonthUnit` accepts both (#514).
 - `cost_per_month`: unit_price × size_GB
 - `billing_detail`: "EBS <sku> storage, <size>GB" (+ ", defaulted to 8GB" if size not specified)
 

@@ -652,6 +652,14 @@ func ebsStorage(sku, volumeAPIName, azConfig, usageType, usd string) fixtureSKU 
 	return fixtureSKU{sku: sku, family: "Storage", attrs: attrs, dims: gbMonth(usd)}
 }
 
+// ebsStorageGBMonth builds an EBS Storage SKU priced in "GB-month",
+// the unit AWS publishes for io2 and io2a storage instead of "GB-Mo".
+func ebsStorageGBMonth(sku, volumeAPIName, azConfig, usageType, usd string) fixtureSKU {
+	f := ebsStorage(sku, volumeAPIName, azConfig, usageType, usd)
+	f.dims[0].unit = "GB-month"
+	return f
+}
+
 // TestParseEC2Pricing_EBSStorageUsesSingleAZBaseRate verifies that each EBS
 // volume type is indexed at its Single-AZ, first-tier list rate.
 //
@@ -661,7 +669,9 @@ func ebsStorage(sku, volumeAPIName, azConfig, usageType, usd string) fixtureSKU 
 // last-write-wins over random map order priced gp3 at $0.16 instead of $0.08
 // on about half of all runs. Other regions prefix the usage type
 // ("USW2-EBS:..."), so the variant is read from the attributes, not the
-// prefix.
+// prefix. io2 and io2a are priced in "GB-month" rather than "GB-Mo", and the
+// io2a ".tier2" rate is lower than the base rate, so the lower-rate rule alone
+// would pick it if the tier filter did not.
 func TestParseEC2Pricing_EBSStorageUsesSingleAZBaseRate(t *testing.T) {
 	raw := buildPriceList(t, "AmazonEC2", []fixtureSKU{
 		ebsStorage("JG3KUJMBRGHV3N8G", "gp3", "single-az", "EBS:VolumeUsage.gp3", "0.0800000000"),
@@ -673,8 +683,15 @@ func TestParseEC2Pricing_EBSStorageUsesSingleAZBaseRate(t *testing.T) {
 		ebsStorage("LEGACY-GP2", "gp2", "", "EBS:VolumeUsage.gp2", "0.1000000000"),
 		ebsStorage("SC1-HIGH", "sc1", "single-az", "EBS:VolumeUsage.sc1", "0.0300000000"),
 		ebsStorage("SC1-LOW", "sc1", "single-az", "EBS:VolumeUsage.sc1", "0.0150000000"),
+		ebsStorageGBMonth("2HTUGVZNSJ5CK5MV", "io2", "single-az", "EBS:VolumeUsage.io2", "0.1250000000"),
+		ebsStorageGBMonth("IO2-MAZ", "io2", "multi-az-1", "EBS:VolumeUsage.MULTI_AZ_1.io2", "0.2500000000"),
+		ebsStorageGBMonth("IO2A-BASE", "io2a", "single-az", "EBS:VolumeConsumedUsage.io2a", "0.1250000000"),
+		ebsStorageGBMonth("IO2A-TIER2", "io2a", "single-az", "EBS:VolumeConsumedUsage.io2a.tier2", "0.0900000000"),
 	})
-	want := map[string]float64{"gp3": 0.08, "gp3a": 0.08, "st1": 0.045, "gp2": 0.10, "sc1": 0.015}
+	want := map[string]float64{
+		"gp3": 0.08, "gp3a": 0.08, "st1": 0.045, "gp2": 0.10, "sc1": 0.015,
+		"io2": 0.125, "io2a": 0.125,
+	}
 
 	for i := range parseRepetitions {
 		c := newParserTestClient()

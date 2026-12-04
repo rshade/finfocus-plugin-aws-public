@@ -19,8 +19,9 @@ const currencyUSD = "USD"
 
 // Pricing unit constants from AWS Price List API.
 const (
-	unitGBMonth = "GB-Mo"
-	unitHours   = "Hrs"
+	unitGBMonth     = "GB-Mo"
+	unitGBMonthLong = "GB-month"
+	unitHours       = "Hrs"
 )
 
 // locationTypeAWSRegion is the Price List locationType of in-region products,
@@ -43,6 +44,15 @@ func isHourlyUnit(unit string) bool {
 	default:
 		return false
 	}
+}
+
+// isGBMonthUnit reports whether the AWS pricing unit is a per-GB-month rate.
+// The AmazonEC2 offer lists io2 and io2a storage in "GB-month" and every other
+// EBS volume type in "GB-Mo". Other spellings ("GB-Month" for DynamoDB backup,
+// "GB-months" for ElastiCache Serverless) belong to data the plugin does not
+// price through this check and are rejected.
+func isGBMonthUnit(unit string) bool {
+	return unit == unitGBMonth || unit == unitGBMonthLong
 }
 
 // elasticacheEngineNormalization maps user-input engine names (lowercase)
@@ -727,7 +737,7 @@ func (c *Client) parseEC2Pricing(data []byte) (string, *PricingMetadata, error) 
 				continue
 			}
 			rate, unit, found := getOnDemandPrice(&pricing, sku)
-			if found && unit == unitGBMonth {
+			if found && isGBMonthUnit(unit) {
 				prev, exists := c.ebsIndex[volType]
 				if !exists || rate < prev.RatePerGBMonth {
 					c.ebsIndex[volType] = ebsPrice{
