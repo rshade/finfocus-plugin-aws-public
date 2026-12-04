@@ -1,0 +1,17 @@
+{
+  "unit_price": 0.206,
+  "currency": "USD",
+  "cost_per_month": 150.38,
+  "billing_detail": "ElastiCache cache.r6g.large (redis), 1 node, 730 hrs/month",
+  "impact_metrics": [
+    {
+      "kind": "METRIC_KIND_CARBON_FOOTPRINT",
+      "unit": "gCO2e"
+    }
+  ],
+  "growth_type": "GROWTH_TYPE_NONE",
+  "metadata": {
+    "defaults_applied": "num_nodes=1",
+    "estimate_quality": "medium"
+  }
+}

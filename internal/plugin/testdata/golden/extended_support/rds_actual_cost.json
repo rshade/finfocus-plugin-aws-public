@@ -1,0 +1,32 @@
+{
+  "results": [
+    {
+      "timestamp": "2026-01-01T00:00:00Z",
+      "cost": 70.72,
+      "usage_amount": 365,
+      "usage_unit": "hours",
+      "source": "aws-public-fallback[confidence:HIGH] | Fallback estimate: RDS db.m5.large PostgreSQL, 730 hrs/month + 100GB gp2 storage (storage type defaulted) × 365.00 hours / 730 = $70.7200",
+      "focus_record": {
+        "billing_currency": "USD",
+        "charge_period_start": "2026-01-01T00:00:00Z",
+        "charge_period_end": "2026-01-16T05:00:00Z",
+        "charge_category": "FOCUS_CHARGE_CATEGORY_USAGE",
+        "charge_class": "FOCUS_CHARGE_CLASS_REGULAR",
+        "charge_description": "Public pricing estimate for aws:rds/instance:Instance in us-east-1",
+        "charge_frequency": "FOCUS_CHARGE_FREQUENCY_USAGE_BASED",
+        "pricing_category": "FOCUS_PRICING_CATEGORY_STANDARD",
+        "pricing_unit": "Hours",
+        "list_unit_price": 0.178,
+        "service_category": "FOCUS_SERVICE_CATEGORY_DATABASE",
+        "service_name": "Amazon RDS",
+        "resource_type": "aws:rds/instance:Instance",
+        "sku_id": "db.m5.large",
+        "region_id": "us-east-1",
+        "billed_cost": 70.72,
+        "list_cost": 70.72,
+        "effective_cost": 70.72,
+        "service_provider_name": "AWS"
+      }
+    }
+  ]
+}
