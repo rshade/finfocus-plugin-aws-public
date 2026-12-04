@@ -81,6 +81,13 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #511 `plugin`: RDS engines with an edition (`oracle-ee`,
+  `sqlserver-se`, `db2-se`, the `-cdb` variants) are priced as that engine
+  and edition instead of MySQL. A declared `licenseModel` selects the
+  license model (Oracle Standard Two BYOL or License included), and an
+  unknown value gets a warning. SQL Server on unbundled classes (m7i, r7i,
+  and later) now includes its license from the RDS license fee offer, with
+  `cost_breakdown.license`. [L]
 - [x] #510 `plugin`: RDS and ElastiCache extended support fees are priced
   when `support_type=extended` (RDS per vCPU-hour by engine major version,
   ElastiCache Redis per node-hour), for years 1-2 or 3, with a
