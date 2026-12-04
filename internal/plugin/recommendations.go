@@ -16,6 +16,7 @@ import (
 
 	"github.com/rshade/finfocus-plugin-aws-public/internal/carbon"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginid"
+	"github.com/rshade/finfocus-plugin-aws-public/internal/pricing"
 )
 
 const (
@@ -555,53 +556,67 @@ func (p *AWSPublicPlugin) getEBSRecommendations(
 	}}
 }
 
-// extractRDSEngine gets the database engine from resource tags.
-// Falls back to "mysql" if not specified (most common RDS engine).
-// Normalizes engine names for consistent pricing lookup.
-func extractRDSEngine(tags map[string]string) string {
-	if tags == nil {
-		return defaultRDSEngine
-	}
+// extractRDSEngine resolves the database engine from resource tags. It reads
+// "engine", then the capitalized "Engine" variant, and resolves the value
+// with the same table GetProjectedCost uses.
+func extractRDSEngine(tags map[string]string) rdsEngine {
 	engine := tags["engine"]
 	if engine == "" {
-		engine = tags["Engine"] // Handle capitalization variants
+		engine = tags["Engine"]
 	}
-	if engine == "" {
-		return defaultRDSEngine
-	}
-	return normalizeRDSEngine(engine)
+	return resolveRDSEngineValue(engine)
 }
 
-// normalizeRDSEngine converts engine names to the format used in pricing lookups.
-// Handles common aliases and capitalization variants.
-func normalizeRDSEngine(engine string) string {
-	switch strings.ToLower(strings.TrimSpace(engine)) {
-	case rdsEngineMySQL, "mysql8", "mysql-8.0":
-		return defaultRDSEngine
-	case rdsEnginePostgres, rdsEnginePostgreSQL, "postgres13", "postgres14", "postgres15":
-		return rdsEnginePostgreSQL
-	case rdsEngineMariaDB, "maria":
-		return rdsEngineMariaDB
-	case rdsEngineOracle, "oracle-ee", "oracle-se", "oracle-se1", "oracle-se2":
-		return rdsEngineOracle
-	case rdsEngineSQLServer, "sql-server", "sqlserver-ee", "sqlserver-se", "sqlserver-ex", "sqlserver-web":
-		return rdsEngineSQLServer
-	case "aurora", rdsEngineAuroraMySQL:
-		return rdsEngineAuroraMySQL
-	case rdsEngineAuroraPostgreSQL:
-		return rdsEngineAuroraPostgreSQL
-	default:
-		return strings.ToLower(engine)
+// rdsRecommendationRates looks up the hourly rate of the current RDS class
+// and of a recommended target class.
+//
+// The target is queried with the edition and license model of the current
+// class's selected row, not the default preference: a target that sells the
+// edition only as bring-your-own-license would otherwise be compared with a
+// License included current class, and the license would count as savings.
+//
+// ok is false when either rate is missing, or when one class bills the SQL
+// Server license separately (unbundled) and the other includes it: those
+// rates are not comparable either.
+func (p *AWSPublicPlugin) rdsRecommendationRates(
+	instanceType, targetType string,
+	engine rdsEngine,
+) (float64, float64, bool) {
+	query := pricing.RDSInstanceQuery{
+		InstanceType: instanceType,
+		Engine:       engine.priceList,
+		Edition:      engine.edition,
+		LicenseModel: "",
 	}
+	current, found := p.pricing.RDSInstancePrice(query)
+	if !found {
+		return 0, 0, false
+	}
+	query.InstanceType = targetType
+	query.Edition = current.Edition
+	query.LicenseModel = current.LicenseModel
+	target, found := p.pricing.RDSInstancePrice(query)
+	if !found || current.Unbundled != target.Unbundled {
+		return 0, 0, false
+	}
+	return current.HourlyRate, target.HourlyRate, true
 }
 
 // generateRDSRecommendations creates recommendations for an RDS instance.
 // Returns up to 2 recommendations: generation upgrade and/or Graviton migration.
 // Graviton is only recommended for engines that support it (MySQL, PostgreSQL, MariaDB).
 func (p *AWSPublicPlugin) generateRDSRecommendations(
-	instanceType, engine, region string,
+	instanceType string,
+	engine rdsEngine,
+	region string,
 ) []*pbc.Recommendation {
 	var recommendations []*pbc.Recommendation
+
+	// An engine the plugin does not price (Aurora, RDS Custom, a typo) would
+	// be compared at MySQL rates, so it gets no recommendation.
+	if engine.unsupported() {
+		return nil
+	}
 
 	// Generation upgrade
 	if rec := p.getRDSGenerationUpgradeRecommendation(instanceType, engine, region); rec != nil {
@@ -609,7 +624,7 @@ func (p *AWSPublicPlugin) generateRDSRecommendations(
 	}
 
 	// Graviton migration (only for supported engines)
-	if rdsGravitonSupportedEngines[strings.ToLower(engine)] {
+	if rdsGravitonSupportedEngines[engine.family] {
 		if rec := p.getRDSGravitonRecommendation(instanceType, engine, region); rec != nil {
 			recommendations = append(recommendations, rec)
 		}
@@ -621,8 +636,11 @@ func (p *AWSPublicPlugin) generateRDSRecommendations(
 // getRDSGenerationUpgradeRecommendation returns a recommendation to upgrade to a newer
 // RDS instance generation if available and cost-effective.
 func (p *AWSPublicPlugin) getRDSGenerationUpgradeRecommendation(
-	instanceType, engine, region string,
+	instanceType string,
+	rdsEng rdsEngine,
+	region string,
 ) *pbc.Recommendation {
+	engine := rdsEng.family
 	family, size := parseRDSInstanceType(instanceType)
 	if family == "" {
 		return nil
@@ -635,13 +653,8 @@ func (p *AWSPublicPlugin) getRDSGenerationUpgradeRecommendation(
 
 	newType := newFamily + "." + size
 
-	currentPrice, found := p.pricing.RDSOnDemandPricePerHour(instanceType, engine)
-	if !found {
-		return nil
-	}
-
-	newPrice, found := p.pricing.RDSOnDemandPricePerHour(newType, engine)
-	if !found || newPrice > currentPrice {
+	currentPrice, newPrice, ok := p.rdsRecommendationRates(instanceType, newType, rdsEng)
+	if !ok || newPrice > currentPrice {
 		return nil
 	}
 
@@ -705,8 +718,11 @@ func (p *AWSPublicPlugin) getRDSGenerationUpgradeRecommendation(
 // Graviton RDS instances if available and cost-effective.
 // Only called for engines that support Graviton (MySQL, PostgreSQL, MariaDB).
 func (p *AWSPublicPlugin) getRDSGravitonRecommendation(
-	instanceType, engine, region string,
+	instanceType string,
+	rdsEng rdsEngine,
+	region string,
 ) *pbc.Recommendation {
+	engine := rdsEng.family
 	family, size := parseRDSInstanceType(instanceType)
 	if family == "" {
 		return nil
@@ -719,13 +735,8 @@ func (p *AWSPublicPlugin) getRDSGravitonRecommendation(
 
 	gravitonType := gravitonFamily + "." + size
 
-	currentPrice, found := p.pricing.RDSOnDemandPricePerHour(instanceType, engine)
-	if !found {
-		return nil
-	}
-
-	gravitonPrice, found := p.pricing.RDSOnDemandPricePerHour(gravitonType, engine)
-	if !found || gravitonPrice > currentPrice {
+	currentPrice, gravitonPrice, ok := p.rdsRecommendationRates(instanceType, gravitonType, rdsEng)
+	if !ok || gravitonPrice > currentPrice {
 		return nil
 	}
 

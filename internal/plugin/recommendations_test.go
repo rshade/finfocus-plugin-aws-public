@@ -1619,7 +1619,7 @@ func TestExtractRDSEngine(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := extractRDSEngine(tt.tags)
+			got := extractRDSEngine(tt.tags).family
 			if got != tt.expected {
 				t.Errorf("extractRDSEngine(%v) = %q, want %q", tt.tags, got, tt.expected)
 			}
@@ -1627,7 +1627,7 @@ func TestExtractRDSEngine(t *testing.T) {
 	}
 }
 
-// TestNormalizeRDSEngine verifies engine name normalization.
+// TestNormalizeRDSEngine verifies the engine family reported in recommendations.
 func TestNormalizeRDSEngine(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -1654,9 +1654,9 @@ func TestNormalizeRDSEngine(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			got := normalizeRDSEngine(tt.input)
+			got := resolveRDSEngineValue(tt.input).family
 			if got != tt.expected {
-				t.Errorf("normalizeRDSEngine(%q) = %q, want %q", tt.input, got, tt.expected)
+				t.Errorf("resolveRDSEngineValue(%q).family = %q, want %q", tt.input, got, tt.expected)
 			}
 		})
 	}
@@ -1666,9 +1666,9 @@ func TestNormalizeRDSEngine(t *testing.T) {
 func TestGetRecommendations_RDS_Batch(t *testing.T) {
 	mock := newMockPricingClient("us-east-1", "USD")
 	// Set up RDS pricing for generation upgrade test
-	mock.rdsInstancePrices["db.t2.medium/mysql"] = 0.068  // Old generation
-	mock.rdsInstancePrices["db.t3.medium/mysql"] = 0.068  // Same price, still recommend for better performance
-	mock.rdsInstancePrices["db.t4g.medium/mysql"] = 0.054 // Graviton, cheaper
+	mock.rdsInstancePrices["db.t2.medium/MySQL"] = 0.068  // Old generation
+	mock.rdsInstancePrices["db.t3.medium/MySQL"] = 0.068  // Same price, still recommend for better performance
+	mock.rdsInstancePrices["db.t4g.medium/MySQL"] = 0.054 // Graviton, cheaper
 
 	logger := zerolog.New(nil).Level(zerolog.InfoLevel)
 	plugin := NewAWSPublicPlugin("us-east-1", "test-version", mock, logger)
@@ -1708,9 +1708,9 @@ func TestGetRecommendations_RDS_Batch(t *testing.T) {
 func TestGetRecommendations_RDS_NoGravitonForOracle(t *testing.T) {
 	mock := newMockPricingClient("us-east-1", "USD")
 	// Set up pricing so Graviton would be cheaper
-	mock.rdsInstancePrices["db.m5.large/oracle"] = 0.475
-	mock.rdsInstancePrices["db.m6i.large/oracle"] = 0.450 // Generation upgrade target
-	mock.rdsInstancePrices["db.m6g.large/oracle"] = 0.400 // Would be cheaper if Oracle supported Graviton
+	mock.rdsInstancePrices["db.m5.large/Oracle"] = 0.475
+	mock.rdsInstancePrices["db.m6i.large/Oracle"] = 0.450 // Generation upgrade target
+	mock.rdsInstancePrices["db.m6g.large/Oracle"] = 0.400 // Would be cheaper if Oracle supported Graviton
 
 	logger := zerolog.New(nil).Level(zerolog.InfoLevel)
 	plugin := NewAWSPublicPlugin("us-east-1", "test-version", mock, logger)
@@ -1745,8 +1745,8 @@ func TestGetRecommendations_RDS_NoGravitonForOracle(t *testing.T) {
 func TestGetRecommendations_RDS_GravitonForMySQL(t *testing.T) {
 	mock := newMockPricingClient("us-east-1", "USD")
 	// Set up pricing so Graviton is cheaper
-	mock.rdsInstancePrices["db.t3.medium/mysql"] = 0.068
-	mock.rdsInstancePrices["db.t4g.medium/mysql"] = 0.054 // Graviton is cheaper
+	mock.rdsInstancePrices["db.t3.medium/MySQL"] = 0.068
+	mock.rdsInstancePrices["db.t4g.medium/MySQL"] = 0.054 // Graviton is cheaper
 
 	logger := zerolog.New(nil).Level(zerolog.InfoLevel)
 	plugin := NewAWSPublicPlugin("us-east-1", "test-version", mock, logger)
@@ -1922,5 +1922,48 @@ func TestInit_StrictValidation_UnsupportedService(t *testing.T) {
 	st, _ := status.FromError(err)
 	if !strings.Contains(st.Message(), "strict validation: service") {
 		t.Errorf("Unexpected error message: %s", st.Message())
+	}
+}
+
+// TestGetRecommendations_RDS_PriceListEngineKeys verifies that RDS
+// recommendations look prices up by the Price List engine name, the key the
+// real pricing client uses ("MySQL", not "mysql").
+//
+// Before #511 the lookup passed the lower-case engine, so no recommendation
+// was ever produced from the embedded data.
+func TestGetRecommendations_RDS_PriceListEngineKeys(t *testing.T) {
+	mock := newMockPricingClient("us-east-1", "USD")
+	mock.rdsInstancePrices["db.m5.large/MySQL"] = 0.171
+	mock.rdsInstancePrices["db.m6i.large/MySQL"] = 0.171
+	mock.rdsInstancePrices["db.m6g.large/MySQL"] = 0.152
+	plugin := NewAWSPublicPlugin("us-east-1", "test-version", mock, zerolog.Nop())
+
+	resp, err := plugin.GetRecommendations(t.Context(), &pbc.GetRecommendationsRequest{
+		TargetResources: []*pbc.ResourceDescriptor{{
+			ResourceType: "aws:rds/instance:Instance",
+			Sku:          "db.m5.large",
+			Region:       "us-east-1",
+			Provider:     "aws",
+			Tags:         map[string]string{"engine": "mysql"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("GetRecommendations: %v", err)
+	}
+
+	var graviton *pbc.Recommendation
+	for _, rec := range resp.GetRecommendations() {
+		if rec.GetModify().GetModificationType() == modTypeGraviton {
+			graviton = rec
+		}
+	}
+	if graviton == nil {
+		t.Fatalf("no Graviton recommendation in %d recommendations", len(resp.GetRecommendations()))
+	}
+	if got := graviton.GetImpact().GetEstimatedSavings(); !approxEqual(got, 13.87) {
+		t.Errorf("savings = %v, want 13.87", got)
+	}
+	if got := graviton.GetModify().GetRecommendedConfig()["engine"]; got != "mysql" {
+		t.Errorf("recommended engine = %q, want mysql", got)
 	}
 }

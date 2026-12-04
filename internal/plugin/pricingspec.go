@@ -8,6 +8,8 @@ import (
 
 	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
+
+	"github.com/rshade/finfocus-plugin-aws-public/internal/pricing"
 )
 
 // PricingSpec billing modes describing how each service is charged.
@@ -330,9 +332,14 @@ func (p *AWSPublicPlugin) lambdaPricingSpec(resource *pbc.ResourceDescriptor) *p
 func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.PricingSpec {
 	instanceType := resource.GetSku()
 	tags := pricingTags(resource)
-	engine := resolveRDSEngine(tags).priceList
+	engine := resolveRDSEngine(tags)
 
-	hourlyRate, found := p.pricing.RDSOnDemandPricePerHour(instanceType, engine)
+	rate, found := p.pricing.RDSInstancePrice(pricing.RDSInstanceQuery{
+		InstanceType: instanceType,
+		Engine:       engine.priceList,
+		Edition:      engine.edition,
+		LicenseModel: "",
+	})
 	if !found {
 		return &pbc.PricingSpec{
 			Provider:     resource.GetProvider(),
@@ -345,18 +352,20 @@ func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.
 			Unit:         unitHour,
 			Description:  fmt.Sprintf(PricingNotFoundTemplate, "RDS instance", instanceType),
 			Source:       sourceAWSPublic,
-			Assumptions:  []string{fmt.Sprintf("Instance type %s with engine %s not found", instanceType, engine)},
+			Assumptions: []string{fmt.Sprintf("Instance type %s with engine %s not found",
+				instanceType, rdsEngineDisplayName(engine.priceList, engine.edition))},
 		}
 	}
 
+	engineName := rdsEngineDisplayName(engine.priceList, rate.Edition)
 	assumptions := []string{
-		fmt.Sprintf("Database engine: %s", engine),
+		fmt.Sprintf("Database engine: %s", engineName),
 		"Single-AZ deployment",
 		"Storage costs billed separately",
 		"Backup storage not included",
 		"Read replicas billed separately",
 	}
-	if line := p.rdsExtendedSupportAssumption(instanceType, tags); line != "" {
+	if line := p.rdsExtendedSupportAssumption(instanceType, rate.VCPU, tags); line != "" {
 		assumptions = append(assumptions, line)
 	}
 
@@ -366,10 +375,10 @@ func (p *AWSPublicPlugin) rdsPricingSpec(resource *pbc.ResourceDescriptor) *pbc.
 		Sku:          instanceType,
 		Region:       resource.GetRegion(),
 		BillingMode:  billingModePerHour,
-		RatePerUnit:  hourlyRate,
+		RatePerUnit:  rate.HourlyRate,
 		Currency:     currencyUSD,
 		Unit:         unitHour,
-		Description:  fmt.Sprintf("RDS %s instance with %s engine", instanceType, engine),
+		Description:  fmt.Sprintf("RDS %s instance with %s engine", instanceType, engineName),
 		Source:       sourceAWSPublic,
 		Assumptions:  assumptions,
 	}

@@ -158,6 +158,34 @@ Each region has its own binary to minimize size and ensure accurate pricing:
 - Load balancer type auto-detected from SKU (contains "alb"/"nlb") or defaults to ALB
 - Tag requirements: `lcu_per_hour` (ALB) or `nlcu_per_hour` (NLB), or generic `capacity_units`
 
+**RDS instances:**
+
+- Monthly cost: `hourly_rate × 730 + storage_rate × storage_gb`.
+- The `engine` input selects the Price List engine and edition. Engine
+  values follow the AWS `CreateDBInstance` names, case-insensitive:
+
+  | `engine` | Priced as |
+  | --- | --- |
+  | `mysql`, `postgres`, `mariadb` | MySQL, PostgreSQL, MariaDB |
+  | `oracle-ee`, `oracle-ee-cdb` | Oracle Enterprise |
+  | `oracle-se2`, `oracle-se2-cdb` | Oracle Standard Two |
+  | `sqlserver-ee`, `sqlserver-se`, `sqlserver-web`, `sqlserver-ex` | SQL Server Enterprise, Standard, Web, Express |
+  | `sqlserver-dev-ee` | SQL Server Enterprise Developer |
+  | `db2-se`, `db2-ae`, `db2-ce` | Db2 Standard, Advanced, Community |
+  | `oracle`, `sqlserver` | that engine, with the default edition |
+
+- With no engine, or an engine the plugin does not price (Aurora, RDS
+  Custom), the estimate uses MySQL and says the engine was defaulted.
+- When AWS sells several license models for a class and edition, the
+  default is License included, then Marketplace, then bring-your-own; with
+  no edition named, Standard editions come first.
+- A class not sold for the engine and edition returns $0 with
+  `billing_detail` naming them, for example
+  `RDS SQL Server Express instance type "db.m5.large" not found in pricing data`.
+- Recommendations compare classes of the same engine, edition, and license
+  model. They skip Aurora, and skip a SQL Server move between a class that
+  includes the license and one that bills it separately.
+
 **RDS and ElastiCache extended support:**
 
 AWS charges an extended support fee for engine major versions past their

@@ -15,11 +15,8 @@ func newRDSLicenseGoldenPlugin() *AWSPublicPlugin {
 	mock := newMockPricingClient("us-east-1", "USD")
 	mock.rdsInstancePrices["db.m5.large/MySQL"] = 0.171
 	mock.rdsInstancePrices["db.m5.large/PostgreSQL"] = 0.178
-	mock.rdsInstancePrices["db.m5.large/Oracle"] = 0.438
-	mock.rdsInstancePrices["db.m5.large/SQL Server"] = 0.977
-	mock.rdsInstancePrices["db.m5.large/Db2"] = 0.178
 	mock.rdsInstancePrices["db.m7i.xlarge/MySQL"] = 0.356
-	mock.rdsInstancePrices["db.m7i.xlarge/SQL Server"] = 0.356
+	mock.rdsVariants = rdsUSEast1Variants()
 	mock.rdsStoragePrices["gp2"] = 0.115
 	return NewAWSPublicPlugin("us-east-1", "test", mock, zerolog.Nop())
 }

@@ -99,13 +99,12 @@ func (m *mockPricingClientActual) S3PricePerGBMonth(storageClass string) (float6
 	return price, ok
 }
 
-func (m *mockPricingClientActual) RDSOnDemandPricePerHour(instanceType, engine string) (float64, bool) {
-	if m.rdsInstancePrices == nil {
-		return 0, false
+func (m *mockPricingClientActual) RDSInstancePrice(q pricing.RDSInstanceQuery) (pricing.RDSInstanceRate, bool) {
+	price, ok := m.rdsInstancePrices[q.InstanceType+"/"+q.Engine]
+	if !ok {
+		return pricing.RDSInstanceRate{}, false
 	}
-	key := instanceType + "/" + engine
-	price, ok := m.rdsInstancePrices[key]
-	return price, ok
+	return pricing.RDSInstanceRate{HourlyRate: price}, true
 }
 
 func (m *mockPricingClientActual) RDSStoragePricePerGBMonth(volumeType string) (float64, bool) {
@@ -176,10 +175,6 @@ func (m *mockPricingClientActual) CloudWatchMetricsTiers() ([]pricing.TierRate, 
 func (m *mockPricingClientActual) ElastiCacheOnDemandPricePerHour(instanceType, engine string) (float64, bool) {
 	// Return basic ElastiCache pricing for actual cost tests
 	return 0.156, true // Default cache.m5.large pricing
-}
-
-func (m *mockPricingClientActual) RDSInstanceVCPU(_, _ string) (int, bool) {
-	return 0, false
 }
 
 func (m *mockPricingClientActual) RDSExtendedSupportRate(

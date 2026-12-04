@@ -613,7 +613,20 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
 - `resource_type`: "rds" or "aws:rds/instance:Instance"
 - `sku`: Instance class (e.g., "db.t3.medium"), falling back to the
   `instanceClass` or `instance_class` tag
-- Engine: `tags["engine"]`, defaults to MySQL
+- Engine: `engine` (attribute or tag), resolved by the table in
+  `internal/plugin/rds_engine.go` to a Price List engine and edition:
+  `oracle-ee`/`-cdb` to Oracle Enterprise, `oracle-se2`/`-cdb` to Oracle
+  Standard Two, `sqlserver-ee|se|web|ex|dev-ee` to SQL Server Enterprise,
+  Standard, Web, Express, Enterprise Developer, `db2-se|ae|ce` to Db2
+  Standard, Advanced, Community. `oracle` and `sqlserver` name no edition.
+  An absent or unrecognized engine (Aurora, `custom-*`) is MySQL, defaulted
+- The RDS index keeps every eligible variant per `instanceType/databaseEngine`
+  (`[]RDSInstanceVariant`). `RDSInstancePrice(RDSInstanceQuery)` filters by
+  edition and license model and picks the most preferred match: rank
+  (`rdsInstanceVariantRank`), then rate, then SKU. Mocks use
+  `pricing.SelectRDSInstanceRate`, so selection matches the real client
+- A class not sold for the engine and edition is a `PricingUnavailableError`
+  ($0 with the engine and edition named in `billing_detail`)
 - Storage tags: the Pulumi input name is checked first and the legacy
   snake_case tag second. An empty value counts as absent
   - Storage type: `storageType`, then `storage_type`. Defaults to gp2.
@@ -623,14 +636,23 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
   - Multi-AZ: `multiAz`, then `multi_az`. Only affects carbon (2×)
 - The same names on `attributes` win over tags. `pricingTags` writes the
   winning value onto both the Pulumi name and the legacy name.
-- Engine resolution is `resolveRDSEngine` (`projected.go`), shared by
-  `estimateRDS` and `rdsPricingSpec`. It returns the Price List name
-  (`PostgreSQL`), because the RDS index key is `instanceType/databaseEngine`
-  with that spelling. Mocks must use it too (`db.t3.medium/MySQL`, not
-  `/mysql`), or a test can pass against a lookup that never hits real data.
+- Engine resolution is `resolveRDSEngine` (`rds_engine.go`), shared by
+  `estimateRDS`, `rdsPricingSpec`, and recommendations. It returns the Price
+  List name (`PostgreSQL`), because the RDS index key is
+  `instanceType/databaseEngine` with that spelling. Mocks must use it too
+  (`db.t3.medium/MySQL`, not `/mysql`), or a test can pass against a lookup
+  that never hits real data
+- Recommendations look up by Price List engine and edition but report the
+  lower-case family (`mysql`, `sqlserver`) in `current_config`,
+  `recommended_config`, and the text; Graviton eligibility uses the family.
+  The target is queried with the current row's edition and license model,
+  so a target sold only as BYOL is never compared with a License included
+  current class. They skip engines the plugin does not price (Aurora,
+  `custom-*`), and skip a pair where one class bills the SQL Server license
+  separately (`Unbundled`) and the other does not
 - `cost_per_month`: (hourly_rate × 730) + (storage_rate × size_GB), plus the
   extended support fee when priced (see below)
-- `billing_detail`: `RDS <class> <engine>, 730 hrs/month + <size>GB <type> storage`,
+- `billing_detail`: `RDS <class> <engine> [<edition>], 730 hrs/month + <size>GB <type> storage`,
   plus a `(... defaulted ...)` note for each defaulted value
 
 ### Extended support (RDS, ElastiCache)

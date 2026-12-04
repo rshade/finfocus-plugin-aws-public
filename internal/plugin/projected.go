@@ -190,58 +190,6 @@ func extractAWSRegion(tags map[string]string) string {
 	return mapping.ExtractAWSRegion(tags)
 }
 
-// AWS Price List API databaseEngine attribute values used for RDS pricing lookups.
-const (
-	awsEngineMySQL      = "MySQL"
-	awsEnginePostgreSQL = "PostgreSQL"
-	awsEngineMariaDB    = "MariaDB"
-	awsEngineOracle     = "Oracle"
-	awsEngineSQLServer  = "SQL Server"
-)
-
-// engineNormalization maps user-friendly engine names to AWS pricing API identifiers.
-// Multiple aliases (e.g., "postgres" and "postgresql") map to the same canonical name.
-var engineNormalization = map[string]string{
-	rdsEngineMySQL:      awsEngineMySQL,
-	rdsEnginePostgres:   awsEnginePostgreSQL,
-	rdsEnginePostgreSQL: awsEnginePostgreSQL,
-	rdsEngineMariaDB:    awsEngineMariaDB,
-	rdsEngineOracle:     awsEngineOracle,
-	"oracle-se2":        awsEngineOracle,
-	rdsEngineSQLServer:  awsEngineSQLServer,
-	"sqlserver-ex":      awsEngineSQLServer,
-	"sql-server":        awsEngineSQLServer,
-}
-
-// rdsEngine is the engine an RDS request is priced as.
-type rdsEngine struct {
-	// priceList is the Price List databaseEngine name used as the index key,
-	// for example "PostgreSQL".
-	priceList string
-	// input is the lowercased engine input, empty when none was sent.
-	input string
-	// defaulted is true when the input was absent or not recognized, so MySQL
-	// is priced instead.
-	defaulted bool
-}
-
-// resolveRDSEngine maps the engine input to the Price List engine name.
-// GetProjectedCost and GetPricingSpec both use it, so they look up the same
-// index key. An absent or unrecognized engine is priced as MySQL.
-func resolveRDSEngine(tags map[string]string) rdsEngine {
-	input := strings.ToLower(tags["engine"])
-	if name, ok := engineNormalization[input]; ok {
-		return rdsEngine{priceList: name, input: input, defaulted: false}
-	}
-	return rdsEngine{priceList: awsEngineMySQL, input: input, defaulted: true}
-}
-
-// unsupported reports whether an engine was sent that the plugin does not
-// price, as opposed to no engine at all.
-func (e rdsEngine) unsupported() bool {
-	return e.defaulted && e.input != ""
-}
-
 // validRDSStorageTypes contains the supported RDS storage volume types.
 var validRDSStorageTypes = map[string]bool{
 	volumeTypeGP2: true,
@@ -1239,13 +1187,15 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	multiAZ := strings.EqualFold(firstTag(tags, rdsTagMultiAZ, rdsTagMultiAZLegacy), "true")
 
 	// Lookup instance hourly rate
-	hourlyRate, found := p.pricing.RDSOnDemandPricePerHour(instanceType, normalizedEngine)
+	rate, found := p.pricing.RDSInstancePrice(pricing.RDSInstanceQuery{
+		InstanceType: instanceType,
+		Engine:       engine.priceList,
+		Edition:      engine.edition,
+		LicenseModel: "",
+	})
+	hourlyRate := rate.HourlyRate
 	if !found {
-		return nil, &PricingUnavailableError{
-			Service:       "RDS",
-			SKU:           instanceType,
-			BillingDetail: fmt.Sprintf(PricingNotFoundTemplate, "RDS instance type", instanceType),
-		}
+		return nil, rdsPricingUnavailable(instanceType, engine)
 	}
 
 	// Lookup storage rate
@@ -1273,7 +1223,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	totalCostPerMonth := instanceCostPerMonth + storageCostPerMonth
 
 	engineVersion := tags[tagEngineVersion]
-	fee := p.rdsExtendedSupportFee(support, engine, instanceType, engineVersion)
+	fee := p.rdsExtendedSupportFee(support, engine, instanceType, rate.VCPU, engineVersion)
 	p.logSkippedFee(traceID, skippedFeeLog{
 		service:      serviceRDS,
 		engine:       engine.input,
@@ -1303,12 +1253,13 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		defaultNotes = append(defaultNotes, "size defaulted to 20GB")
 	}
 
+	engineName := rdsEngineDisplayName(normalizedEngine, rate.Edition)
 	if len(defaultNotes) > 0 {
 		billingDetail = fmt.Sprintf("RDS %s %s, 730 hrs/month + %dGB %s storage (%s)",
-			instanceType, normalizedEngine, storageSizeGB, storageType, strings.Join(defaultNotes, ", "))
+			instanceType, engineName, storageSizeGB, storageType, strings.Join(defaultNotes, ", "))
 	} else {
 		billingDetail = fmt.Sprintf("RDS %s %s, 730 hrs/month + %dGB %s storage",
-			instanceType, normalizedEngine, storageSizeGB, storageType)
+			instanceType, engineName, storageSizeGB, storageType)
 	}
 	billingDetail = fee.billingDetail(billingDetail)
 

@@ -65,16 +65,57 @@ type s3Price struct {
 	Currency       string
 }
 
-// rdsInstancePrice represents the hourly compute cost for RDS instances.
-type rdsInstancePrice struct {
-	Unit       string
+// RDSInstanceVariant is one eligible Single-AZ "Database Instance" Price List
+// row for an instance class and engine. AWS publishes several rows per class
+// and engine for Oracle, SQL Server and Db2, one per license model and
+// edition; the index keeps all of them.
+type RDSInstanceVariant struct {
+	// LicenseModel is the Price List licenseModel, for example
+	// "License included" or "Bring your own license".
+	LicenseModel string
+	// Edition is the Price List databaseEdition, for example "Standard Two".
+	// It is empty for engines without editions.
+	Edition string
+	// Rank is the default preference from rdsInstanceVariantRank; lower wins.
+	Rank int
+	// HourlyRate is the on-demand USD rate per instance hour.
 	HourlyRate float64
-	Currency   string
-	// VCPU is the vcpu attribute of the same Price List row as HourlyRate.
-	// It is 0 when the row has no positive integer vcpu. The count is kept per
-	// row because it varies by engine for some classes (SQL Server reports
-	// fewer vCPUs than MySQL for several db.m7i sizes).
+	// VCPU is the row's vcpu attribute, 0 when it is not a positive integer.
+	// It varies by engine for some classes (SQL Server reports fewer vCPUs
+	// than MySQL from 2xlarge up on several Intel classes).
 	VCPU int
+	// SKU is the Price List product SKU, the last tie-break.
+	SKU string
+	// Unbundled is true for rows with unbundledLicensing "TRUE": the SQL
+	// Server license is billed separately from this instance rate.
+	Unbundled bool
+}
+
+// RDSInstanceQuery selects an RDS instance variant. Empty Edition or
+// LicenseModel fields match any variant, and the default rank decides.
+type RDSInstanceQuery struct {
+	// InstanceType is the RDS class, for example "db.m5.large".
+	InstanceType string
+	// Engine is the Price List databaseEngine, for example "SQL Server".
+	Engine string
+	// Edition is the Price List databaseEdition to require, or "".
+	Edition string
+	// LicenseModel is the Price List licenseModel to require, or "".
+	LicenseModel string
+}
+
+// RDSInstanceRate is the price of the RDS instance variant a query selected.
+type RDSInstanceRate struct {
+	// HourlyRate is the instance rate from the selected row.
+	HourlyRate float64
+	// VCPU is the selected row's vCPU count, 0 when unknown.
+	VCPU int
+	// Edition is the selected row's databaseEdition.
+	Edition string
+	// LicenseModel is the selected row's licenseModel.
+	LicenseModel string
+	// Unbundled is true when the selected row bills the license separately.
+	Unbundled bool
 }
 
 // ExtendedSupportYear is an AWS extended support pricing year bucket.

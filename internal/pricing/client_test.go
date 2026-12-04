@@ -820,7 +820,7 @@ func TestClient_parseEC2Pricing_Logic(t *testing.T) {
 		logger:           zerolog.Nop(),
 		ec2Index:         make(map[string]ec2Price),
 		ebsIndex:         make(map[string]ebsPrice),
-		rdsInstanceIndex: make(map[string]rdsInstancePrice),
+		rdsInstanceIndex: make(map[string][]RDSInstanceVariant),
 		rdsStorageIndex:  make(map[string]rdsStoragePrice),
 		s3Index:          make(map[string]s3Price),
 	}
@@ -1014,7 +1014,7 @@ func TestClient_parseEC2Pricing_BareMetalProductFamily(t *testing.T) {
 		logger:           zerolog.Nop(),
 		ec2Index:         make(map[string]ec2Price),
 		ebsIndex:         make(map[string]ebsPrice),
-		rdsInstanceIndex: make(map[string]rdsInstancePrice),
+		rdsInstanceIndex: make(map[string][]RDSInstanceVariant),
 		rdsStorageIndex:  make(map[string]rdsStoragePrice),
 		s3Index:          make(map[string]s3Price),
 	}

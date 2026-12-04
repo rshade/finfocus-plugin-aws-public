@@ -112,25 +112,19 @@ func TestParseRDSPricing_KeepsVCPUOfChosenRow(t *testing.T) {
 	assertParsedRegion(t, c.parseRDSPricing, raw)
 
 	for _, tc := range []struct {
-		engine string
-		want   int
-		found  bool
+		engine  string
+		want    int
+		indexed bool
 	}{
 		{"MySQL", 8, true},
 		{"SQL Server", 4, true},
-		{"PostgreSQL", 0, false},
+		{"PostgreSQL", 0, true},
 		{"MariaDB", 0, false},
 	} {
-		got, found := c.RDSInstanceVCPU("db.m5.large", tc.engine)
-		if got != tc.want || found != tc.found {
-			t.Errorf(
-				"RDSInstanceVCPU(db.m5.large, %s) = (%d, %v), want (%d, %v)",
-				tc.engine,
-				got,
-				found,
-				tc.want,
-				tc.found,
-			)
+		rate, found := c.RDSInstancePrice(RDSInstanceQuery{InstanceType: "db.m5.large", Engine: tc.engine})
+		if found != tc.indexed || rate.VCPU != tc.want {
+			t.Errorf("RDSInstancePrice(db.m5.large, %s).VCPU = %d (found %v), want %d",
+				tc.engine, rate.VCPU, found, tc.want)
 		}
 	}
 }
