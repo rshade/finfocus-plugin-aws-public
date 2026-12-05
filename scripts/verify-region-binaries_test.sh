@@ -89,6 +89,22 @@ expect "a non-numeric MIN_BINARY_SIZE is a usage error" 2 "$dist" us-east-1 MIN_
 expect "a non-numeric EXPECTED_TARGETS is a usage error" 2 "$dist" us-east-1 EXPECTED_TARGETS=six
 expect "EXPECTED_TARGETS=0 is a usage error" 2 "$dist" us-east-1 EXPECTED_TARGETS=0
 
+# A stat that rejects GNU -c, as macOS stat does, so the -f%z fallback runs.
+bsd_bin="$TEST_DIR/bsd-bin"
+mkdir -p "$bsd_bin"
+cat >"$bsd_bin/stat" <<'EOF'
+#!/bin/bash
+if [ "$1" = "-f%z" ]; then
+	wc -c <"$2" | tr -d ' '
+	exit 0
+fi
+echo "stat: illegal option -- ${1#-}" >&2
+exit 1
+EOF
+chmod +x "$bsd_bin/stat"
+expect "BSD stat: six binaries above the floor pass" 0 "$TEST_DIR/ok" us-east-1 PATH="$bsd_bin:$PATH"
+expect "BSD stat: a fallback-sized binary fails" 1 "$TEST_DIR/small" us-east-1 PATH="$bsd_bin:$PATH"
+
 expect "a missing dist directory fails" 1 "$TEST_DIR/nowhere" us-east-1
 expect "missing arguments are a usage error" 2 "" ""
 
