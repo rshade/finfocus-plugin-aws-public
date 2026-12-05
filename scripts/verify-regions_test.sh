@@ -143,4 +143,32 @@ else
     echo "PASS: verify-regions.sh --skip-pricing failed as expected"
 fi
 
+# Reset
+setup_repo "$TEST_DIR"
+
+# Run Test 7: --skip-pricing still checks the GoReleaser build blocks (line $LINENO)
+echo "Test 7 (line $LINENO): --skip-pricing still catches a missing GoReleaser build block"
+rm "$TEST_DIR/internal/pricing/data/ec2_us-east-1.json"
+echo "builds: []" > "$TEST_DIR/.goreleaser.yaml"
+if "$TEST_DIR/scripts/verify-regions.sh" --quiet --skip-pricing 2>/dev/null; then
+    echo "FAIL: verify-regions.sh --skip-pricing should have failed"
+    exit 1
+else
+    echo "PASS: verify-regions.sh --skip-pricing failed as expected"
+fi
+
+# Reset
+setup_repo "$TEST_DIR"
+
+# Run Test 8: --skip-pricing still checks the carbon data (line $LINENO)
+echo "Test 8 (line $LINENO): --skip-pricing still catches missing carbon data"
+rm "$TEST_DIR/internal/pricing/data/ec2_us-east-1.json"
+rm "$TEST_DIR/internal/carbon/data/ccf_instance_specs.csv"
+if "$TEST_DIR/scripts/verify-regions.sh" --quiet --skip-pricing 2>/dev/null; then
+    echo "FAIL: verify-regions.sh --skip-pricing should have failed"
+    exit 1
+else
+    echo "PASS: verify-regions.sh --skip-pricing failed as expected"
+fi
+
 echo "All tests passed!"
