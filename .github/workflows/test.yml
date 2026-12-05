@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels that PR's run in progress. Pushes to
+# main group by commit, so they are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Test
@@ -80,8 +86,91 @@ jobs:
         run: go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/plugin/... -v -timeout=30s
         if: success()
 
-  build:
-    name: Build
+  # The region list comes from internal/pricing/regions.yaml, so adding a
+  # region there adds a build job without editing this file.
+  plan:
+    name: Plan regions
+    runs-on: ubuntu-latest
+    outputs:
+      regions: ${{ steps.regions.outputs.regions }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: false
+
+      # shell: bash adds pipefail, so a failed go run fails this step.
+      - name: Read regions.yaml
+        id: regions
+        working-directory: tools/parse-regions
+        shell: bash
+        run: |
+          regions="$(go run . -config ../../internal/pricing/regions.yaml -format json | jq -c .)"
+          if ! jq -e 'type == "array" and length > 0' <<<"$regions" >/dev/null; then
+            echo "::error::regions.yaml must list at least one region, got: $regions"
+            exit 1
+          fi
+          echo "Building $(jq length <<<"$regions") regions: $(jq -r 'map(.name) | join(" ")' <<<"$regions")"
+          echo "regions=$regions" >> "$GITHUB_OUTPUT"
+
+  # One runner per region: each job has its own disk and CPUs, so the
+  # regions build in parallel instead of one after another.
+  build-region:
+    name: Build (${{ matrix.region.name }})
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        region: ${{ fromJSON(needs.plan.outputs.regions) }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # Each region compiles its own large pricing package, so a build cache
+      # would not be reused and ten of them would fill the Actions cache.
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: false
+
+      - name: Install GoReleaser
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          version: '~> v2'
+          install-only: true
+
+      - name: Generate carbon data
+        run: make generate-carbon-data
+
+      # Generates the embeds and this region's pricing, then builds all six
+      # targets with GoReleaser.
+      - name: Build ${{ matrix.region.name }}
+        env:
+          REGION: ${{ matrix.region.name }}
+        run: bash ./scripts/build-region.sh "$REGION" --snapshot
+
+      # A binary built without its region tag embeds only the fallback
+      # pricing and is a few MB.
+      - name: Verify binaries have real pricing
+        env:
+          REGION: ${{ matrix.region.name }}
+        run: bash ./scripts/verify-region-binaries.sh dist "$REGION"
+
+  # verify-regions.sh checks the embeds and the GoReleaser config for every
+  # region. It skips the pricing file check: each region job generates its
+  # own pricing, and its build fails if an embedded pricing file is missing.
+  verify-regions:
+    name: Verify regions
     runs-on: ubuntu-latest
 
     steps:
@@ -93,62 +182,39 @@ jobs:
         with:
           go-version-file: go.mod
           check-latest: true
-          cache: false # Disable cache - we clean between regions to save disk
-
-      - name: Install GoReleaser
-        uses: goreleaser/goreleaser-action@v7
-        with:
-          version: '~> v2'
-          install-only: true
+          cache: false
 
       - name: Generate region configs
         run: |
-          echo "Generating embed files and GoReleaser config from regions.yaml..."
           make generate-embeds
           make generate-goreleaser
-
-      - name: Generate pricing data for all regions
-        run: make generate-pricing
 
       - name: Generate carbon data
         run: make generate-carbon-data
 
       - name: Verify regions
-        run: make verify-regions
+        run: bash ./scripts/verify-regions.sh --skip-pricing
 
-      - name: Build all regions sequentially
+  # The single result for the region builds. It fails unless every region
+  # job and the region check succeeded. It runs even when the run is
+  # cancelled: a skipped job reports success, so skipping it here could let
+  # an unbuilt commit pass if Build becomes a required check. A run that a
+  # newer push cancelled therefore shows a failed Build on its old commit.
+  build:
+    name: Build
+    needs: [build-region, verify-regions]
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check region builds
+        env:
+          BUILD_RESULT: ${{ needs.build-region.result }}
+          VERIFY_RESULT: ${{ needs.verify-regions.result }}
         run: |
-          # Build one region at a time: use generated configs → build → verify → clean
-          # This keeps disk usage constant (~200MB) regardless of region count
-          # Each region is verified immediately after build, before next clean
-          REGIONS=$(sed -n 's/^ *name: //p' internal/pricing/regions.yaml | tr '\n' ' ' | xargs)
-          REGION_COUNT=$(echo "$REGIONS" | wc -w)
-          SUCCESS_COUNT=0
-
-          for region in $REGIONS; do
-            echo ""
-            echo "=============================================="
-            echo "Building region: $region"
-            echo "=============================================="
-            df -h / | tail -1
-
-            bash ./scripts/build-region.sh "$region" --snapshot
-
-            # Verify binary exists immediately (before next build cleans dist/)
-            if find dist/ -name "*${region}*" -type f | grep -q .; then
-              echo "✓ Verified binary for ${region}"
-              SUCCESS_COUNT=$((SUCCESS_COUNT + 1))
-            else
-              echo "ERROR: Missing binary for region ${region}"
-              ls -la dist/
-              exit 1
-            fi
-
-            echo "Disk after $region:"
-            df -h / | tail -1
-          done
-
-          echo ""
-          echo "=============================================="
-          echo "All ${SUCCESS_COUNT}/${REGION_COUNT} region binaries built and verified!"
-          echo "=============================================="
+          echo "Region builds: $BUILD_RESULT"
+          echo "Verify regions: $VERIFY_RESULT"
+          if [ "$BUILD_RESULT" != "success" ] || [ "$VERIFY_RESULT" != "success" ]; then
+            echo "::error::Region builds did not all succeed"
+            exit 1
+          fi

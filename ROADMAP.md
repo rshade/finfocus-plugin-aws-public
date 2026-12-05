@@ -81,6 +81,10 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #523 `ci`: pull request region builds run one job per region,
+  read from `regions.yaml`, behind a single `Build` check. The check
+  passes about 5 minutes after a push instead of 31 to 39, and a new
+  push cancels the older run for that pull request. [M]
 - [x] #511 `plugin`: RDS engines with an edition (`oracle-ee`,
   `sqlserver-se`, `db2-se`, the `-cdb` variants) are priced as that engine
   and edition instead of MySQL. A declared `licenseModel` selects the

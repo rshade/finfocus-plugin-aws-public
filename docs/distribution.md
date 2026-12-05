@@ -100,7 +100,7 @@ go build -o finfocus-plugin-aws-public ./cmd/finfocus-plugin-aws-public
 
 ### GitHub Actions Workflows
 
-- **test.yml**: Runs tests and validates region configurations
+- **test.yml**: Runs tests, validates region configurations, and builds every region in parallel, one job per region
 - **release.yml**: Builds and releases all region binaries
 - **release-please.yml**: Manages versioning and changelog generation
 
