@@ -20,7 +20,13 @@ fail() {
 
 TARGETS=(linux_amd64_v1 linux_arm64_v8.0 darwin_amd64_v1 darwin_arm64_v8.0 windows_amd64_v1 windows_arm64_v8.0)
 
-# make_dist <dir> <region> <size> writes one binary per target, named the way
+# sparse <file> <bytes> sets a file's size without writing data. dd works on
+# Linux and macOS; macOS has no truncate.
+sparse() {
+	dd if=/dev/null of="$1" bs=1 count=0 seek="$2" 2>/dev/null
+}
+
+# make_dist <dir> <region> <bytes> writes one binary per target, named the way
 # GoReleaser names them, with .exe on Windows.
 make_dist() {
 	local dir="$1" region="$2" size="$3" target ext
@@ -28,7 +34,7 @@ make_dist() {
 		ext=""
 		[[ "$target" == windows* ]] && ext=".exe"
 		mkdir -p "$dir/${region}_${target}"
-		truncate -s "$size" "$dir/${region}_${target}/finfocus-plugin-aws-public-${region}${ext}"
+		sparse "$dir/${region}_${target}/finfocus-plugin-aws-public-${region}${ext}" "$size"
 	done
 	echo '{}' >"$dir/artifacts.json"
 }
@@ -48,36 +54,36 @@ expect() {
 }
 
 dist="$TEST_DIR/ok"
-make_dist "$dist" us-east-1 250M
+make_dist "$dist" us-east-1 250000000
 expect "six binaries above the floor pass" 0 "$dist" us-east-1
 
 dist="$TEST_DIR/small"
-make_dist "$dist" us-east-1 250M
-truncate -s 5M "$dist/us-east-1_windows_arm64_v8.0/finfocus-plugin-aws-public-us-east-1.exe"
+make_dist "$dist" us-east-1 250000000
+sparse "$dist/us-east-1_windows_arm64_v8.0/finfocus-plugin-aws-public-us-east-1.exe" 5000000
 expect "a fallback-sized binary fails" 1 "$dist" us-east-1
 
 dist="$TEST_DIR/missing"
-make_dist "$dist" us-east-1 250M
+make_dist "$dist" us-east-1 250000000
 rm "$dist/us-east-1_darwin_arm64_v8.0/finfocus-plugin-aws-public-us-east-1"
 expect "a missing target fails" 1 "$dist" us-east-1
 
 dist="$TEST_DIR/other-region"
-make_dist "$dist" us-west-2 250M
+make_dist "$dist" us-west-2 250000000
 expect "another region's binaries do not count" 1 "$dist" us-east-1
 
 dist="$TEST_DIR/extra"
-make_dist "$dist" us-east-1 250M
-truncate -s 250M "$dist/us-east-1_linux_amd64_v1/finfocus-plugin-aws-public-us-east-1-copy"
+make_dist "$dist" us-east-1 250000000
+sparse "$dist/us-east-1_linux_amd64_v1/finfocus-plugin-aws-public-us-east-1-copy" 250000000
 expect "a file that only starts with the binary name is not counted" 0 "$dist" us-east-1
 
 dist="$TEST_DIR/floor"
 make_dist "$dist" us-east-1 100000000
 expect "a binary exactly at the floor passes" 0 "$dist" us-east-1
-truncate -s 99999999 "$dist/us-east-1_linux_amd64_v1/finfocus-plugin-aws-public-us-east-1"
+sparse "$dist/us-east-1_linux_amd64_v1/finfocus-plugin-aws-public-us-east-1" 99999999
 expect "a binary one byte under the floor fails" 1 "$dist" us-east-1
 
 dist="$TEST_DIR/overrides"
-make_dist "$dist" us-east-1 5M
+make_dist "$dist" us-east-1 5000000
 expect "MIN_BINARY_SIZE overrides the floor" 0 "$dist" us-east-1 MIN_BINARY_SIZE=1000000
 expect "a non-numeric MIN_BINARY_SIZE is a usage error" 2 "$dist" us-east-1 MIN_BINARY_SIZE=100MB
 expect "a non-numeric EXPECTED_TARGETS is a usage error" 2 "$dist" us-east-1 EXPECTED_TARGETS=six

@@ -48,7 +48,7 @@ fi
 
 failed=0
 for binary in "${binaries[@]}"; do
-	size="$(stat -c%s "$binary")"
+	size="$(stat -c%s "$binary" 2>/dev/null || stat -f%z "$binary")"
 	if [ "$size" -lt "$MIN_BINARY_SIZE" ]; then
 		echo "ERROR: $binary is $((size / 1000000)) MB, below $((MIN_BINARY_SIZE / 1000000)) MB: fallback pricing" >&2
 		failed=1
