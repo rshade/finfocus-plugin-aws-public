@@ -554,7 +554,7 @@ func (c *Client) init() error { //nolint:gocognit,gocyclo,cyclop,funlen // one p
 		// EKS pricing validation
 		if c.eksPricing != nil {
 			warnMissing("EKS", "StandardHourlyRate", c.eksPricing.StandardHourlyRate)
-			warnMissing("EKS", "ExtendedHourlyRate", c.eksPricing.ExtendedHourlyRate)
+			warnMissing("EKS", "ExtendedHourlyPremium", c.eksPricing.ExtendedHourlyPremium)
 		} else {
 			c.logger.Warn().Str("region", c.region).Msg("EKS pricing not loaded")
 		}
@@ -1153,7 +1153,7 @@ func (c *Client) parseEKSPricing(data []byte) (string, error) { //nolint:gocogni
 			// AWS returns unit as "Hours", "Hrs", or "hours" depending on the product.
 			if found && isHourlyUnit(unit) && rate > 0 {
 				if operation == "ExtendedSupport" || strings.Contains(usageType, "extendedSupport") {
-					c.eksPricing.ExtendedHourlyRate = rate
+					c.eksPricing.ExtendedHourlyPremium = rate
 				} else if operation == "CreateOperation" || strings.Contains(usageType, "perCluster") {
 					// Standard cluster pricing: operation=CreateOperation, usageType contains "perCluster"
 					c.eksPricing.StandardHourlyRate = rate
@@ -1924,21 +1924,18 @@ func (c *Client) EKSClusterPricePerHour(extendedSupport bool) (float64, bool) {
 		return 0, false
 	}
 
-	if c.eksPricing == nil {
+	if c.eksPricing == nil || c.eksPricing.StandardHourlyRate <= 0 {
 		return 0, false
 	}
-
-	if extendedSupport {
-		if c.eksPricing.ExtendedHourlyRate > 0 {
-			return c.eksPricing.ExtendedHourlyRate, true
-		}
-		return 0, false
-	}
-
-	if c.eksPricing.StandardHourlyRate > 0 {
+	if !extendedSupport {
 		return c.eksPricing.StandardHourlyRate, true
 	}
-	return 0, false
+
+	// The Price List extended-support row is a surcharge on every cluster hour.
+	if c.eksPricing.ExtendedHourlyPremium <= 0 {
+		return 0, false
+	}
+	return c.eksPricing.StandardHourlyRate + c.eksPricing.ExtendedHourlyPremium, true
 }
 
 // LambdaPricePerRequest returns the cost per request for AWS Lambda invocations.

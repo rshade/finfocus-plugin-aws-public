@@ -43,9 +43,22 @@ AWS credentials or network access at runtime.
 - **Carbon Data:** Cloud Carbon Footprint (CCF) methodology. Power coefficients
   are sourced from the `cloud-carbon-coefficients` repository, stored in
   `ccf_instance_specs.csv`, and embedded at build time.
+- **Support lifecycle:** An embedded snapshot of AWS's published major-version
+  schedules for [RDS MySQL][rds-mysql], [RDS PostgreSQL][rds-pg],
+  [Aurora MySQL][aurora-mysql], [Aurora PostgreSQL][aurora-pg],
+  [ElastiCache Redis OSS][cache-redis], and [EKS][eks-versions].
+  Refresh `internal/plugin/data/support-calendar.csv` when AWS publishes
+  changes. Pricing rates come from the AWS Price List.
 - **Regionality:** The source of truth is partitioned by AWS region. Each
   binary is compiled with a specific region's data subset using Go build tags
   (e.g., `region_use1`).
+
+[rds-mysql]: https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/MySQL.Concepts.VersionMgmt.html
+[rds-pg]: https://docs.aws.amazon.com/AmazonRDS/latest/PostgreSQLReleaseNotes/postgresql-release-calendar.html
+[aurora-mysql]: https://docs.aws.amazon.com/AmazonRDS/latest/AuroraMySQLReleaseNotes/AuroraMySQL.release-calendars.html
+[aurora-pg]: https://docs.aws.amazon.com/AmazonRDS/latest/AuroraPostgreSQLReleaseNotes/aurorapostgresql-release-calendar.html
+[cache-redis]: https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/extended-support-versions.html
+[eks-versions]: https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html
 
 ## Interaction Model
 

@@ -46,41 +46,8 @@ func (p *AWSPublicPlugin) ValidateProjectedCostRequest(
 	ctx context.Context,
 	req *pbc.GetProjectedCostRequest,
 ) (*pbc.ResourceDescriptor, error) {
-	traceID := p.getTraceID(ctx)
-
-	// Basic nil checks before any validation
-	if req == nil || req.GetResource() == nil {
-		return nil, p.newErrorWithID(
-			traceID,
-			codes.InvalidArgument,
-			"request and resource are required",
-			pbc.ErrorCode_ERROR_CODE_INVALID_RESOURCE,
-		)
-	}
-
-	resource := req.GetResource()
-	normalizedRT := normalizeResourceType(resource.GetResourceType())
-	detectedSvc := detectService(normalizedRT)
-	resource = canonicalizeResource(detectedSvc, resource)
-
-	// Zero-cost resources and SKU-optional services skip the SDK SKU check.
-	// Lenient validation still rejects a bad utilization and a missing provider.
-	if IsZeroCostService(detectedSvc) || skuOptional(detectedSvc) {
-		if err := p.validateSKUOptionalRequest(traceID, req, resource, detectedSvc); err != nil {
-			return nil, err
-		}
-		return resource, nil
-	}
-
-	// SDK validation (checks nil request, required fields including SKU).
-	// The check uses the canonical copy so a derived SKU satisfies the SDK.
-	if err := p.validateStrictProjected(traceID, req, resource); err != nil {
-		return nil, err
-	}
-	if err := p.validateProjectedRegion(traceID, resource, detectedSvc); err != nil {
-		return nil, err
-	}
-	return resource, nil
+	resolver := newServiceResolver(req.GetResource().GetResourceType())
+	return p.validateProjectedCostRequestWithResolver(ctx, req, resolver)
 }
 
 // validateProjectedCostRequestWithResolver validates the request using a pre-computed serviceResolver.
@@ -112,7 +79,7 @@ func (p *AWSPublicPlugin) validateProjectedCostRequestWithResolver(
 	resource := canonicalizeResource(svcType, req.GetResource())
 
 	// Zero-cost resources and SKU-optional services skip the SDK SKU check.
-	if IsZeroCostService(svcType) || skuOptional(svcType) {
+	if IsZeroCostService(svcType) || skuOptional(svcType) || lifecycleSKUOptional(svcType, resource) {
 		if err := p.validateSKUOptionalRequest(traceID, req, resource, svcType); err != nil {
 			return nil, err
 		}

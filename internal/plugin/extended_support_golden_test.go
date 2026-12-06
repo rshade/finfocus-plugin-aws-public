@@ -122,15 +122,9 @@ func withoutCarbonValues(resp *pbc.GetProjectedCostResponse) *pbc.GetProjectedCo
 	return out
 }
 
-// TestGolden_ExtendedSupportUntagged pins RDS and ElastiCache responses that do
-// not set support_type=extended.
-//
-// The extended support fee (issue #510) must leave these responses exactly as
-// they were: same cost, unit price, billing detail, metadata, growth hint, and
-// no cost_breakdown. The golden files were written from the code before the
-// fee existed. The PostgreSQL case carries an engine_version that has a
-// published extended support price, so it also shows that a version alone
-// never adds the fee (the phase is not inferred).
+// TestGolden_ExtendedSupportUntagged pins the existing pricing fields for
+// unversioned resources and explicit standard-support scenarios. Lifecycle
+// windows are covered by the lifecycle tests.
 func TestGolden_ExtendedSupportUntagged(t *testing.T) {
 	plugin := newGoldenPlugin()
 
@@ -140,16 +134,18 @@ func TestGolden_ExtendedSupportUntagged(t *testing.T) {
 	}{
 		{"rds_default_engine", goldenRDS(nil, nil)},
 		{"rds_postgres_tags", goldenRDS(map[string]string{
-			"engine": "postgres", "engine_version": "11.22", "allocatedStorage": "100", "storageType": "gp2",
+			"engine": "postgres", "engine_version": "11.22", "support_type": "standard",
+			"allocatedStorage": "100", "storageType": "gp2",
 		}, nil)},
 		{"rds_postgres_attributes", goldenRDS(nil, map[string]any{
-			"engine": "postgres", "engineVersion": "11.22", "allocatedStorage": 100, "storageType": "gp2",
+			"engine": "postgres", "engineVersion": "11.22", "supportType": "standard",
+			"allocatedStorage": 100, "storageType": "gp2",
 		})},
 		{"rds_support_standard", goldenRDS(map[string]string{
 			"engine": "mysql", "engine_version": "8.0.35", "support_type": "standard",
 		}, nil)},
 		{"rds_year_without_support_type", goldenRDS(map[string]string{
-			"engine": "mysql", "engine_version": "8.0.35", "extended_support_year": "4",
+			"engine": "mysql", "extended_support_year": "4",
 		}, nil)},
 		{"elasticache_one_node", goldenElastiCache(map[string]string{"engine": "redis"})},
 		{"elasticache_three_nodes", goldenElastiCache(map[string]string{"engine": "redis", "numCacheNodes": "3"})},
@@ -164,6 +160,7 @@ func TestGolden_ExtendedSupportUntagged(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GetProjectedCost: %v", err)
 			}
+			resp.SupportLifecycle = nil
 			assertGolden(t, tc.name, withoutCarbonValues(resp))
 		})
 	}

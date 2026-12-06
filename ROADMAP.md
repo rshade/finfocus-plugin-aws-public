@@ -81,6 +81,9 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #512 `pricing`: projected and estimate responses include support
+  phases and monthly prices for covered RDS, Aurora, ElastiCache, and EKS
+  versions. Embedded AWS calendars select the current support rate. [L]
 - [x] #526 `deps`: upgraded to finfocus-spec v0.8.0 and Connect v2. The
   router forwards the child’s gRPC code, message, and error details. [S]
 - [x] #523 `ci`: pull request region builds run one job per region,

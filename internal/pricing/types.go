@@ -196,12 +196,12 @@ type rdsStoragePrice struct {
 // eksPrice represents the hourly cost for EKS cluster control plane.
 // EKS offers two support tiers with different pricing:
 //   - Standard support: ~$0.10/cluster-hour
-//   - Extended support: ~$0.50/cluster-hour (for clusters on older Kubernetes versions)
+//   - Extended support: standard price plus ~$0.50/cluster-hour
 type eksPrice struct {
-	Unit               string
-	StandardHourlyRate float64 // Standard support hourly rate
-	ExtendedHourlyRate float64 // Extended support hourly rate
-	Currency           string
+	Unit                  string
+	StandardHourlyRate    float64 // Standard support hourly rate
+	ExtendedHourlyPremium float64 // Extended support surcharge per cluster-hour
+	Currency              string
 }
 
 // lambdaPrice holds the regional pricing configuration for AWS Lambda.

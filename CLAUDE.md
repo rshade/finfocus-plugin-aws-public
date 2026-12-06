@@ -602,13 +602,16 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
   A tag `instanceTypes` value is comma-split, because the host joins lists.
   The `eks/cluster` fallback in `detectService` is token-aware, so
   `aws:eks/clusterPolicy:ClusterPolicy` stays unsupported.
-- `sku`: Not used (cluster type determined by tags)
-- Support tier: `support_type`, with aliases `upgradePolicy` and
-  `supportType` (lowercased). Terraform
-  `upgrade_policy: [{support_type: EXTENDED}]` arrives as the string
-  `EXTENDED`. The unset default stays `standard`.
-  - "standard": $0.10/hour
-  - "extended": $0.50/hour
+- The `cluster-extended` SKU and `support_type` (`supportType`) explicitly
+  select pricing. The ordinary `cluster` SKU allows calendar-based pricing.
+- With a covered Kubernetes `version`, the calendar selects the pricing tier
+  when there is no explicit override. `upgradePolicy` (`upgrade_policy`) is
+  separate. `STANDARD` selects standard pricing, and `EXTENDED` lets the
+  version follow the calendar. Without a matching calendar entry, the legacy
+  estimate uses the configured tier or defaults to standard.
+- The standard control-plane rate is $0.10 per hour in us-east-1. AWS lists a
+  separate $0.50 per hour extended-support premium, which brings the full
+  extended rate to $0.60 per hour.
 - Assumptions (hardcoded for v1):
   - `hoursPerMonth = 730` (24×7 on-demand)
 - `unit_price`: Hourly cluster management fee from pricing data
@@ -627,7 +630,7 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
   Standard Two, `sqlserver-ee|se|web|ex|dev-ee` to SQL Server Enterprise,
   Standard, Web, Express, Enterprise Developer, `db2-se|ae|ce` to Db2
   Standard, Advanced, Community. `oracle` and `sqlserver` name no edition.
-  An absent or unrecognized engine (Aurora, `custom-*`) is MySQL, defaulted
+  The legacy estimator defaults to MySQL for an absent or unsupported engine
 - The RDS index keeps every eligible variant per `instanceType/databaseEngine`
   (`[]RDSInstanceVariant`). `RDSInstancePrice(RDSInstanceQuery)` filters by
   edition and license model and picks the most preferred match: rank
@@ -711,36 +714,26 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
 - `billing_detail`: `RDS <class> <engine> [<edition>] [(<model>)], 730 hrs/month + <size>GB <type> storage`,
   plus a `(... defaulted ...)` note for each defaulted value
 
-### Extended support (RDS, ElastiCache)
+### Support lifecycle
 
-- Requested only by `support_type=extended` (alias `supportType`, any case).
-  The phase is never inferred from `engine_version`.
-- `extended_support_year` (alias `extendedSupportYear`): `1-2` default
-  (`1`, `2` also accepted) or `3`. An empty value is the default and is
-  recorded as `extended_support_year=1-2` in `defaults_applied`. Any other
-  value returns `InvalidArgument` with `ERROR_CODE_INVALID_RESOURCE`, and is
-  not read at all without `support_type=extended`.
-- RDS fee: rate per vCPU-hour for `databaseEngine`, `engineMajorVersion`, and
-  year, times the `vcpu` of the indexed instance row (it varies by engine for
-  some classes), times 730. `engine_version` (alias `engineVersion`) is
-  matched by longest dotted prefix (`8.0.35` to `8.0`; `8.4.3` matches
-  nothing). With no engine input the fee uses MySQL, like the base rate.
-- RDS rows have no `productFamily`; they are matched by attributes, and only
-  `vCPU-hour` units are kept (Aurora Serverless v2 `ACU-Hr` rows share a key).
-- ElastiCache fee: rate per node-hour (`ExtendedSupportYr1_Yr2-NodeUsage` or
-  `ExtendedSupportYr3-NodeUsage`, region prefix in every region, us-east-1
-  included) times nodes times 730. Redis OSS only.
-- A priced fee sets `cost_breakdown` (RDS `compute`, `storage`,
-  `extended_support`; ElastiCache `compute`, `extended_support`) and
-  `cost_per_month` is their sum. Tests must run every breakdown through
-  `pluginsdk.ValidateGetProjectedCostResponse`; the SDK server does not.
-- A requested fee that cannot be priced leaves the response unchanged except
-  for the billing detail suffix `(extended support not priced: <reason>)`.
-- `GetActualCost` includes the fee through the same estimators.
-  `GetPricingSpec` for RDS adds one assumption line. `EstimateCost` still
-  returns $0 for both services.
-- `testdata/golden/extended_support/` pins responses without the fee;
-  `go test ./internal/plugin/ -run TestGolden_ -update-golden` rewrites them.
+- `internal/plugin/data/support-calendar.csv` is the AWS major-version
+  snapshot cited in `CONTEXT.md`. Update `supportCalendarChecked` when the
+  dates are reviewed. Dates are UTC and ends are exclusive.
+- `GetProjectedCost` and versioned `EstimateCost` requests share the
+  estimators and report typed `support_lifecycle` windows. RDS, Aurora, and
+  ElastiCache use `engineVersion` and `engine_version`; EKS uses `version`.
+- The lifecycle uses AWS support dates independently of rate availability.
+  Extended support may start before paid billing. An explicit
+  `support_type` overrides pricing and leaves the calendar phase intact.
+- RDS and provisioned Aurora use per-vCPU-hour rates. ElastiCache Redis OSS
+  uses node-hour rates. A priced premium goes in `cost_breakdown.extended_support`.
+  EKS adds the extended-support premium to the standard control-plane rate.
+- The Aurora path uses Aurora instance rows for versioned cluster resources
+  with an instance class. Shared storage, I/O, and Serverless capacity are
+  outside that estimate. Unpriced phases omit `monthly_cost`.
+- `GetActualCost` and `GetPricingSpec` use explicit support settings.
+  The golden tests pin legacy pricing fields and the lifecycle tests verify
+  calendar-driven pricing and dates.
 
 ### Auto Scaling Groups (ASG)
 
@@ -994,7 +987,7 @@ and excluded helps users accurately estimate total infrastructure costs.
 | EFS | Storage per class, provisioned throughput above baseline, elastic read/write GB, optional IA/Archive access | Backups, replication, data transfer, small-file overhead | ✅ gCO2e (HDD storage) |
 | Elastic IP | Public IPv4 address hours (in-use or idle rate) | Free tier, data transfer, BYOIP | N/A |
 
-**Note:** EKS estimates control plane only ($0.10/hr standard, $0.50/hr extended). Estimate worker nodes separately as EC2.
+**Note:** EKS estimates control plane only ($0.10/hr standard, $0.60/hr extended in us-east-1). Estimate worker nodes separately as EC2.
 
 Gateway Load Balancers return $0 with billing detail `Gateway Load Balancer (GWLB) pricing is not supported`. CloudWatch metric alarms return $0 with billing detail `CloudWatch alarm pricing is not supported`.
 

@@ -234,9 +234,11 @@ func TestRDSExtendedSupport_NotPriced(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			untagged := goldenRDS(tc.tags, nil)
-			untagged.Sku = tc.sku
-			want := projected(t, plugin, untagged)
+			standardTags := maps.Clone(tc.tags)
+			standardTags[aliasSupportType] = "standard"
+			standard := goldenRDS(standardTags, nil)
+			standard.Sku = tc.sku
+			want := projected(t, plugin, standard)
 
 			tags := map[string]string{"support_type": "extended"}
 			maps.Copy(tags, tc.tags)
@@ -488,12 +490,12 @@ func TestRDSExtendedSupport_PricingSpec(t *testing.T) {
 	}
 }
 
-// TestExtendedSupport_EstimateCostUnchanged verifies EstimateCost still
-// returns $0 for RDS with supportType=extended; it does not price RDS.
-func TestExtendedSupport_EstimateCostUnchanged(t *testing.T) {
+// TestExtendedSupport_EstimateCostUnversioned preserves the legacy result
+// when no engine version was supplied.
+func TestExtendedSupport_EstimateCostUnversioned(t *testing.T) {
 	plugin := newExtendedSupportPlugin()
 	attrs, err := structpb.NewStruct(map[string]any{
-		"instanceClass": "db.m5.large", "engine": "postgres", "engineVersion": "11.22", "supportType": "extended",
+		"instanceClass": "db.m5.large", "engine": "postgres", "supportType": "extended",
 	})
 	require.NoError(t, err)
 

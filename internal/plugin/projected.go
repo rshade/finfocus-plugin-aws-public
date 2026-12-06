@@ -259,9 +259,9 @@ func (p *AWSPublicPlugin) GetProjectedCost( //nolint:funlen
 	case serviceEBS:
 		resp, err = p.estimateEBS(traceID, resource)
 	case serviceRDS:
-		resp, err = p.estimateRDS(traceID, resource)
+		resp, err = p.estimateRDS(traceID, resource, start)
 	case serviceEKS:
-		resp, err = p.estimateEKS(traceID, resource)
+		resp, err = p.estimateEKS(traceID, resource, start)
 	case serviceEKSNodeGroup:
 		resp, err = p.estimateEKSNodeGroup(traceID, resource)
 	case serviceS3:
@@ -279,7 +279,7 @@ func (p *AWSPublicPlugin) GetProjectedCost( //nolint:funlen
 	case serviceCloudWatch:
 		resp, err = p.estimateCloudWatch(traceID, resource)
 	case serviceElastiCache:
-		resp, err = p.estimateElastiCache(traceID, resource)
+		resp, err = p.estimateElastiCache(traceID, resource, start)
 	case serviceASG:
 		resp, err = p.estimateASG(traceID, resource)
 	case serviceEKSFargate:
@@ -1145,17 +1145,22 @@ func (p *AWSPublicPlugin) estimateELB(
 func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	traceID string,
 	resource *pbc.ResourceDescriptor,
+	at time.Time,
 ) (*pbc.GetProjectedCostResponse, error) {
 	// FR-012: Use resource.GetSku() first, fallback to tags extraction
+	tags := pricingTags(resource)
 	instanceType := resource.GetSku()
 	if instanceType == "" {
-		instanceType = extractAWSSKU(pricingTags(resource))
+		instanceType = extractAWSSKU(tags)
 	}
 
-	tags := pricingTags(resource)
 	engine := resolveRDSEngine(tags)
+	engineVersion := tags[tagEngineVersion]
+	lifecycle, aurora := rdsSupportQuote(resource, engine, engineVersion, at)
+	if aurora {
+		engine = auroraPricingEngine(engine)
+	}
 	normalizedEngine := engine.priceList
-	engineDefaulted := engine.defaulted
 
 	support, err := parseExtendedSupportRequest(tags)
 	if err != nil {
@@ -1163,25 +1168,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 			pbc.ErrorCode_ERROR_CODE_INVALID_RESOURCE)
 	}
 
-	storageType := strings.ToLower(firstTag(tags, rdsTagStorageType, rdsTagStorageTypeLegacy))
-	storageDefaulted := false
-	if !validRDSStorageTypes[storageType] {
-		storageType = defaultRDSStorage
-		storageDefaulted = true
-	}
-
-	storageSizeGB := defaultRDSSizeGB
-	sizeDefaulted := true
-	sizeStr := firstTag(tags, rdsTagStorageSize, rdsTagStorageSizeLegacy)
-	if size, ok := parsePositiveInt(sizeStr); ok {
-		storageSizeGB = size
-		sizeDefaulted = false
-	} else if sizeStr != "" {
-		p.traceLogger(traceID, "GetProjectedCost").Warn().
-			Str("field", "rds_storage_size").
-			Str("value", sizeStr).
-			Msg("invalid RDS storage size, defaulting to 20GB")
-	}
+	support = lifecycle.selectFee(support, tags[aliasSupportType], at)
 
 	// Multi-AZ affects carbon estimation only
 	multiAZ := strings.EqualFold(firstTag(tags, rdsTagMultiAZ, rdsTagMultiAZLegacy), "true")
@@ -1196,38 +1183,44 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		LicenseModel: license.filter,
 	})
 	if !found {
-		return nil, rdsPricingUnavailable(instanceType, engine, license)
+		unavailable := rdsPricingUnavailable(instanceType, engine, license)
+		if lifecycle.lifecycle != nil {
+			return unpricedSupportLifecycle(lifecycle.lifecycle, unavailable), nil
+		}
+		return nil, unavailable
 	}
 	hourlyRate := rate.HourlyRate + rate.LicenseHourly
 	licenseDetail := describeRDSLicense(engine, license, rate)
 	licenseHourly, _ := rdsLicenseShare(rate)
 
-	// Lookup storage rate
-	storageRate, storageFound := p.pricing.RDSStoragePricePerGBMonth(storageType)
-	if !storageFound {
-		// Storage type not found, use 0 for storage cost
-		storageRate = 0
-	}
+	storage := p.rdsProjectedStorage(traceID, tags, aurora)
 
 	// Debug log successful lookup
 	p.logger.Debug().
 		Str("instance_type", instanceType).
 		Str("engine", normalizedEngine).
-		Str("storage_type", storageType).
-		Int("storage_size_gb", storageSizeGB).
+		Str("storage_type", storage.kind).
+		Int("storage_size_gb", storage.sizeGB).
 		Str("aws_region", p.region).
 		Str("pricing_source", "embedded").
 		Float64("unit_price", hourlyRate).
-		Float64("storage_rate", storageRate).
+		Float64("storage_rate", storage.rate).
 		Msg("RDS pricing lookup successful")
 
 	// Calculate monthly costs
 	instanceCostPerMonth := hourlyRate * carbon.HoursPerMonth
-	storageCostPerMonth := storageRate * float64(storageSizeGB)
+	storageCostPerMonth := storage.rate * float64(storage.sizeGB)
 	totalCostPerMonth := instanceCostPerMonth + storageCostPerMonth
 
-	engineVersion := tags[tagEngineVersion]
-	fee := p.rdsExtendedSupportFee(support, engine, instanceType, rate.VCPU, engineVersion)
+	priceVersion := engineVersion
+	if aurora || lifecycle.lifecycle != nil {
+		priceVersion = supportVersion(rdsSupportProduct(engine), engineVersion)
+	}
+	lookupFee := func(request extendedSupportRequest) extendedSupportFee {
+		return p.rdsExtendedSupportFee(request, engine, instanceType, rate.VCPU, priceVersion)
+	}
+	lifecycle.priceFeeWindows(totalCostPerMonth, lookupFee)
+	fee := lookupFee(support)
 	p.logSkippedFee(traceID, skippedFeeLog{
 		service:      serviceRDS,
 		engine:       engine.input,
@@ -1236,55 +1229,21 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	}, fee)
 	breakdown := rdsCostBreakdown(instanceCostPerMonth, storageCostPerMonth,
 		licenseHourly*carbon.HoursPerMonth, fee)
-	if fee.priced() {
-		totalCostPerMonth += fee.monthly
-	}
-
-	// Build billing detail message
-	var billingDetail string
-	defaultNotes := []string{}
-	if engineDefaulted {
-		defaultNotes = append(defaultNotes, "engine defaulted to MySQL")
-	}
-	defaultNotes = append(defaultNotes, licenseDetail.notes()...)
-	if storageDefaulted {
-		defaultNotes = append(defaultNotes, "storage type defaulted")
-	}
-	if sizeDefaulted {
-		defaultNotes = append(defaultNotes, "size defaulted to 20GB")
-	}
-
-	engineName := rdsEngineDisplayName(normalizedEngine, rate.Edition) + licenseDetail.engineSuffix
-	billingDetail = fmt.Sprintf("RDS %s %s, 730 hrs/month + %dGB %s storage%s",
-		instanceType, engineName, storageSizeGB, storageType, licenseDetail.charge)
-	if len(defaultNotes) > 0 {
-		billingDetail += " (" + strings.Join(defaultNotes, ", ") + ")"
-	}
-	billingDetail = fee.billingDetail(licenseDetail.withCaveat(billingDetail))
-
-	// Track defaults for metadata enrichment
-	var dt DefaultsTracker
-	if engineDefaulted {
-		dt.Add("engine", defaultRDSEngine, KindConfig)
-	}
-	licenseDetail.recordDefault(&dt)
-	if storageDefaulted {
-		dt.Add("storage_type", defaultRDSStorage, KindConfig)
-	}
-	if sizeDefaulted {
-		dt.Add("storage_size", defaultRDSSizeStr, KindConfig)
-	}
+	totalCostPerMonth += fee.monthly
+	billingDetail, dt := storage.billing(instanceType, engine, rate.Edition, licenseDetail)
 	if fee.priced() && support.yearDefaulted {
 		dt.Add(tagExtendedSupportYear, string(pricing.ExtendedSupportYears1To2), KindConfig)
 	}
+	billingDetail = fee.billingDetail(licenseDetail.withCaveat(billingDetail))
 
 	resp := &pbc.GetProjectedCostResponse{
-		CostPerMonth:  totalCostPerMonth,
-		UnitPrice:     hourlyRate,
-		Currency:      currencyUSD,
-		BillingDetail: billingDetail,
-		Metadata:      markLicenseOffer(dt.Metadata(), rate.LicenseHourly > 0),
-		CostBreakdown: breakdown,
+		CostPerMonth:     totalCostPerMonth,
+		UnitPrice:        hourlyRate,
+		Currency:         currencyUSD,
+		BillingDetail:    billingDetail,
+		Metadata:         markLicenseOffer(dt.Metadata(), rate.LicenseHourly > 0),
+		CostBreakdown:    breakdown,
+		SupportLifecycle: lifecycle.lifecycle,
 	}
 
 	// Carbon estimation for RDS instance (compute + storage)
@@ -1293,8 +1252,8 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		InstanceType:  instanceType,
 		Region:        resource.GetRegion(),
 		MultiAZ:       multiAZ,
-		StorageType:   storageType,
-		StorageSizeGB: float64(storageSizeGB),
+		StorageType:   storage.kind,
+		StorageSizeGB: float64(storage.sizeGB),
 		Utilization:   carbon.DefaultUtilization, // Use CCF default (50%)
 		Hours:         HoursPerMonthProd,
 	})
@@ -1310,7 +1269,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 
 		p.traceLogger(traceID, "GetProjectedCost").Debug().
 			Str("instance_type", instanceType).
-			Int("storage_size_gb", storageSizeGB).
+			Int("storage_size_gb", storage.sizeGB).
 			Bool("multi_az", multiAZ).
 			Str("aws_region", resource.GetRegion()).
 			Float64("carbon_grams", carbonGrams).
@@ -1524,23 +1483,38 @@ func detectService(resourceType string) string { //nolint:gocognit // one branch
 func (p *AWSPublicPlugin) estimateEKS(
 	traceID string,
 	resource *pbc.ResourceDescriptor,
+	at time.Time,
 ) (*pbc.GetProjectedCostResponse, error) {
-	// Determine support type from resource SKU or tags
-	// SKU = "cluster" (standard) or "cluster-extended" (extended support)
-	// OR use tags: tags["support_type"] == "extended" (case-insensitive)
-	supportTypeExplicit := resource.GetSku() == "cluster-extended" || resource.GetSku() == "cluster" ||
-		(pricingTags(resource) != nil && pricingTags(resource)["support_type"] != "")
-	extendedSupport := resource.GetSku() == "cluster-extended" ||
-		(pricingTags(resource) != nil && strings.EqualFold(pricingTags(resource)["support_type"], "extended"))
+	tags := pricingTags(resource)
+	lifecycle := newSupportQuote(supportProductEKS, tags[tagEngineVersion], at)
+	override := tags[aliasSupportType]
+	policy := tags[tagEKSUpgradePolicy]
+	if override == "" && (lifecycle.lifecycle == nil || policy != supportTypeExtended) {
+		override = policy
+	}
+	supportTypeExplicit := resource.GetSku() == "cluster-extended" || override != ""
+	extendedSupport := resource.GetSku() == "cluster-extended" || strings.EqualFold(override, supportTypeExtended)
+	if !supportTypeExplicit && lifecycle.lifecycle != nil {
+		extendedSupport = lifecycle.schedule.billingYear(at) != ""
+		supportTypeExplicit = true
+	}
+	supportTypeExplicit = supportTypeExplicit || resource.GetSku() == "cluster"
 
 	// Look up EKS pricing based on support type
 	hourlyRate, found := p.pricing.EKSClusterPricePerHour(extendedSupport)
+	if lifecycle.lifecycle != nil {
+		p.priceEKSSupportWindows(lifecycle)
+	}
 	if !found {
-		return nil, &PricingUnavailableError{
+		unavailable := &PricingUnavailableError{
 			Service:       "EKS",
 			SKU:           resource.GetSku(),
 			BillingDetail: fmt.Sprintf(PricingUnavailableTemplate, "EKS", p.region),
 		}
+		if lifecycle.lifecycle != nil {
+			return unpricedSupportLifecycle(lifecycle.lifecycle, unavailable), nil
+		}
+		return nil, unavailable
 	}
 
 	// Debug log successful lookup
@@ -1573,7 +1547,8 @@ func (p *AWSPublicPlugin) estimateEKS(
 			"EKS cluster (%s), 730 hrs/month (control plane only, excludes worker nodes)",
 			supportType,
 		),
-		Metadata: dt.Metadata(),
+		Metadata:         dt.Metadata(),
+		SupportLifecycle: lifecycle.lifecycle,
 	}
 
 	// Carbon estimation for EKS (control plane is shared, returns 0)
@@ -2157,12 +2132,15 @@ func (p *AWSPublicPlugin) estimateCloudWatch( //nolint:gocognit,gocyclo,cyclop,f
 func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 	traceID string,
 	resource *pbc.ResourceDescriptor,
+	at time.Time,
 ) (*pbc.GetProjectedCostResponse, error) {
+	tags := pricingTags(resource)
+
 	// Extract node type from SKU
 	nodeType := resource.GetSku()
 	if nodeType == "" {
 		// Try extracting from tags using extractAWSSKU pattern
-		nodeType = extractAWSSKU(pricingTags(resource))
+		nodeType = extractAWSSKU(tags)
 	}
 	if nodeType == "" {
 		return nil, p.newErrorWithID(traceID, codes.InvalidArgument,
@@ -2171,30 +2149,36 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 	}
 
 	// Extract engine (default: redis)
-	engine := "redis"
+	engine := engineRedis
 	engineDefaulted := true
-	if pricingTags(resource) != nil {
-		if val, ok := pricingTags(resource)["engine"]; ok && val != "" {
+	if tags != nil {
+		if val, ok := tags["engine"]; ok && val != "" {
 			engine = strings.ToLower(val)
 			engineDefaulted = false
 		}
 	}
 
-	support, supportErr := parseExtendedSupportRequest(pricingTags(resource))
+	support, supportErr := parseExtendedSupportRequest(tags)
 	if supportErr != nil {
 		return nil, p.newErrorWithID(traceID, codes.InvalidArgument, supportErr.Error(),
 			pbc.ErrorCode_ERROR_CODE_INVALID_RESOURCE)
 	}
 
+	var lifecycle supportQuote
+	if engine == engineRedis {
+		lifecycle = newSupportQuote(supportProductRedis, tags[tagEngineVersion], at)
+	}
+	support = lifecycle.selectFee(support, tags[aliasSupportType], at)
+
 	// Extract number of nodes (default: 1)
 	numNodes := 1
 	nodesDefaulted := true
-	if pricingTags(resource) != nil {
+	if tags != nil {
 		// Try num_nodes first, then num_cache_nodes
 		nodeCountStr := ""
-		if val, nodeFound := pricingTags(resource)["num_nodes"]; nodeFound && val != "" {
+		if val, nodeFound := tags["num_nodes"]; nodeFound && val != "" {
 			nodeCountStr = val
-		} else if cacheVal, cacheFound := pricingTags(resource)["num_cache_nodes"]; cacheFound && cacheVal != "" {
+		} else if cacheVal, cacheFound := tags["num_cache_nodes"]; cacheFound && cacheVal != "" {
 			nodeCountStr = cacheVal
 		}
 		if nodeCountStr != "" {
@@ -2217,23 +2201,31 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 	// Look up hourly rate from pricing client
 	hourlyRate, found := p.pricing.ElastiCacheOnDemandPricePerHour(nodeType, engine)
 	if !found {
-		return nil, &PricingUnavailableError{
+		unavailable := &PricingUnavailableError{
 			Service:       "ElastiCache",
 			SKU:           nodeType,
 			BillingDetail: fmt.Sprintf(PricingNotFoundTemplate, fmt.Sprintf("ElastiCache %s node", engine), nodeType),
 		}
+		if lifecycle.lifecycle != nil {
+			return unpricedSupportLifecycle(lifecycle.lifecycle, unavailable), nil
+		}
+		return nil, unavailable
 	}
 
 	// Calculate monthly cost: hourly_rate × num_nodes × hours_per_month
 	computeCost := hourlyRate * float64(numNodes) * carbon.HoursPerMonth
 	monthlyCost := computeCost
 
-	fee := p.elastiCacheExtendedSupportFee(support, nodeType, engine, numNodes)
+	lookupFee := func(request extendedSupportRequest) extendedSupportFee {
+		return p.elastiCacheExtendedSupportFee(request, nodeType, engine, numNodes)
+	}
+	lifecycle.priceFeeWindows(computeCost, lookupFee)
+	fee := lookupFee(support)
 	p.logSkippedFee(traceID, skippedFeeLog{
 		service:      serviceElastiCache,
 		engine:       engine,
 		pricedEngine: displayCacheEngine(engine),
-		version:      "",
+		version:      tags[tagEngineVersion],
 	}, fee)
 	var breakdown map[string]float64
 	if fee.priced() {
@@ -2274,12 +2266,13 @@ func (p *AWSPublicPlugin) estimateElastiCache( //nolint:gocognit,funlen
 	}
 
 	resp := &pbc.GetProjectedCostResponse{
-		CostPerMonth:  monthlyCost,
-		UnitPrice:     hourlyRate,
-		Currency:      currencyUSD,
-		BillingDetail: billingDetail,
-		Metadata:      dt.Metadata(),
-		CostBreakdown: breakdown,
+		CostPerMonth:     monthlyCost,
+		UnitPrice:        hourlyRate,
+		Currency:         currencyUSD,
+		BillingDetail:    billingDetail,
+		Metadata:         dt.Metadata(),
+		CostBreakdown:    breakdown,
+		SupportLifecycle: lifecycle.lifecycle,
 	}
 
 	// Carbon estimation for ElastiCache cluster
