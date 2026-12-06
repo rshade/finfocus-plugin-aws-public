@@ -74,11 +74,18 @@ type BatchStats struct {
 // For each matching resource, it populates correlation info (Id and Name) in the recommendation
 // object by extracting the "resource_id" and "name" tags from the input ResourceDescriptor.
 // This allows the caller to correlate recommendations back to their infrastructure definitions.
-func (p *AWSPublicPlugin) GetRecommendations( //nolint:gocognit,funlen
+func (p *AWSPublicPlugin) GetRecommendations(
 	ctx context.Context,
 	req *pbc.GetRecommendationsRequest,
 ) (*pbc.GetRecommendationsResponse, error) {
-	start := time.Now()
+	return p.getRecommendationsAt(ctx, req, time.Now())
+}
+
+func (p *AWSPublicPlugin) getRecommendationsAt( //nolint:gocognit,funlen
+	ctx context.Context,
+	req *pbc.GetRecommendationsRequest,
+	start time.Time,
+) (*pbc.GetRecommendationsResponse, error) {
 	traceID := p.getTraceID(ctx)
 
 	// FR-009: Return ERROR_CODE_INVALID_RESOURCE when request is nil
@@ -161,6 +168,8 @@ func (p *AWSPublicPlugin) GetRecommendations( //nolint:gocognit,funlen
 			recs = p.generateRDSRecommendations(resource.GetSku(), lookup, region)
 		case serviceElastiCache, serviceLambda, serviceNATGW:
 			recs = p.generateStaticServiceRecommendations(service, resource, region)
+		case serviceEKS:
+			// EKS clusters currently only get support lifecycle recommendations.
 		default:
 			// Log unsupported service types at debug level
 			p.logger.Debug().
@@ -176,6 +185,10 @@ func (p *AWSPublicPlugin) GetRecommendations( //nolint:gocognit,funlen
 					pbc.ErrorCode_ERROR_CODE_INVALID_RESOURCE)
 				return nil, err
 			}
+		}
+
+		if upgrade := p.supportUpgradeRecommendation(traceID, service, resource, region, start); upgrade != nil {
+			recs = append(recs, upgrade)
 		}
 
 		// Populate correlation info: Native Id takes priority over tag (FR-001, FR-002, FR-003)
@@ -814,7 +827,7 @@ func (p *AWSPublicPlugin) matchesFilter(resource *pbc.ResourceDescriptor, filter
 	}
 
 	// Check ResourceType
-	if filter.GetResourceType() != "" && filter.GetResourceType() != resource.GetResourceType() {
+	if filter.GetResourceType() != "" && filter.GetResourceType() != normalizeResourceType(resource.GetResourceType()) {
 		return false
 	}
 
@@ -840,9 +853,8 @@ func (p *AWSPublicPlugin) matchesFilter(resource *pbc.ResourceDescriptor, filter
 // If TargetResources is populated, uses it as the scope.
 // Otherwise, constructs a single-item scope from Filter fields (legacy mode).
 //
-// IMPORTANT: This function creates defensive copies of Filter and TargetResources
-// before normalizing resource types. This prevents mutation of caller-owned objects
-// and ensures thread-safety for concurrent gRPC calls.
+// Filter types are normalized for comparison. Defensive copies of target
+// resources retain the original type for estimators that distinguish subtypes.
 func (p *AWSPublicPlugin) normalizeInput(req *pbc.GetRecommendationsRequest) *ProcessingContext {
 	pctx := &ProcessingContext{}
 
@@ -866,14 +878,13 @@ func (p *AWSPublicPlugin) normalizeInput(req *pbc.GetRecommendationsRequest) *Pr
 				continue
 			}
 			if cloned, ok := proto.Clone(res).(*pbc.ResourceDescriptor); ok && cloned != nil {
-				cloned.ResourceType = normalizeResourceType(cloned.GetResourceType())
 				pctx.Scope = append(pctx.Scope, cloned)
 			}
 		}
 	} else if req.GetFilter() != nil && req.GetFilter().GetSku() != "" {
 		// Legacy mode: construct single-item scope from Filter (already cloned above)
 		pctx.Scope = []*pbc.ResourceDescriptor{{
-			ResourceType: pctx.Filter.GetResourceType(), // Use normalized copy
+			ResourceType: req.GetFilter().GetResourceType(),
 			Sku:          pctx.Filter.GetSku(),
 			Region:       pctx.Filter.GetRegion(),
 			Tags:         copyTags(recommendationFilterTags(pctx.Filter)), // Deep copy to avoid sharing map

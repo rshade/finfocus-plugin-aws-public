@@ -42,12 +42,13 @@ func TestSettingsEnvNames(t *testing.T) {
 	}
 
 	common := map[string]string{
-		"log_level":              "FINFOCUS_LOG_LEVEL",
-		"web_enabled":            "FINFOCUS_PLUGIN_WEB_ENABLED",
-		"cors_allowed_origins":   "FINFOCUS_CORS_ALLOWED_ORIGINS",
-		"cors_allow_credentials": "FINFOCUS_CORS_ALLOW_CREDENTIALS",
-		"cors_max_age":           "FINFOCUS_CORS_MAX_AGE",
-		"health_endpoint":        "FINFOCUS_PLUGIN_HEALTH_ENDPOINT",
+		"log_level":                    "FINFOCUS_LOG_LEVEL",
+		"support_upgrade_horizon_days": "FINFOCUS_SUPPORT_UPGRADE_HORIZON_DAYS",
+		"web_enabled":                  "FINFOCUS_PLUGIN_WEB_ENABLED",
+		"cors_allowed_origins":         "FINFOCUS_CORS_ALLOWED_ORIGINS",
+		"cors_allow_credentials":       "FINFOCUS_CORS_ALLOW_CREDENTIALS",
+		"cors_max_age":                 "FINFOCUS_CORS_MAX_AGE",
+		"health_endpoint":              "FINFOCUS_PLUGIN_HEALTH_ENDPOINT",
 	}
 
 	region := envFor(pluginsettings.Region())

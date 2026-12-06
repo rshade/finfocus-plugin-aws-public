@@ -81,6 +81,9 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #513 `recommendations`: version upgrade advice shows the AWS support
+  deadline and the monthly extended-support fee avoided for covered RDS,
+  Aurora, ElastiCache, and EKS versions. The window defaults to 90 days. [M]
 - [x] #512 `pricing`: projected and estimate responses include support
   phases and monthly prices for covered RDS, Aurora, ElastiCache, and EKS
   versions. Embedded AWS calendars select the current support rate. [L]
