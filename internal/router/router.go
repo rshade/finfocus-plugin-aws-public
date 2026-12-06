@@ -2,12 +2,10 @@ package router
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
 
-	"connectrpc.com/connect"
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/goccy/go-json"
 	"github.com/google/uuid"
@@ -17,7 +15,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/protoadapt"
 
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginid"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginsettings"
@@ -156,8 +153,7 @@ func (r *Plugin) Supports(ctx context.Context, req *pbc.SupportsRequest) (*pbc.S
 		return nil, wrapRegionError(region, err)
 	}
 
-	resp, err := client.Supports(propagateTraceID(ctx, traceID), req.GetResource())
-	return resp, childStatusError(err)
+	return client.Supports(propagateTraceID(ctx, traceID), req.GetResource())
 }
 
 // GetProjectedCost delegates to the region-specific child process.
@@ -186,16 +182,8 @@ func (r *Plugin) GetProjectedCost(
 		return nil, wrapRegionError(region, err)
 	}
 
-	resp, err := client.GetProjectedCost(propagateTraceID(ctx, traceID), req)
-	// The child response is returned as-is, so pricing_as_of and the other
-	// metadata keys stamped by the region binary reach the host.
-	return childProjectedCost(resp, err)
-}
-
-// childProjectedCost returns the child GetProjectedCost response unchanged.
-// Metadata is not copied or filtered.
-func childProjectedCost(resp *pbc.GetProjectedCostResponse, err error) (*pbc.GetProjectedCostResponse, error) {
-	return resp, childStatusError(err)
+	// Forward the response metadata and the gRPC status carried by the SDK error.
+	return client.GetProjectedCost(propagateTraceID(ctx, traceID), req)
 }
 
 // GetActualCost delegates to the region-specific child process.
@@ -221,8 +209,7 @@ func (r *Plugin) GetActualCost(ctx context.Context, req *pbc.GetActualCostReques
 		return nil, wrapRegionError(region, err)
 	}
 
-	resp, err := client.GetActualCost(propagateTraceID(ctx, traceID), req)
-	return resp, childStatusError(err)
+	return client.GetActualCost(propagateTraceID(ctx, traceID), req)
 }
 
 // EstimateCost delegates to the region-specific child process.
@@ -252,8 +239,7 @@ func (r *Plugin) EstimateCost(ctx context.Context, req *pbc.EstimateCostRequest)
 		return nil, wrapRegionError(region, err)
 	}
 
-	resp, err := client.EstimateCost(propagateTraceID(ctx, traceID), req)
-	return resp, childStatusError(err)
+	return client.EstimateCost(propagateTraceID(ctx, traceID), req)
 }
 
 // GetPricingSpec delegates to the region-specific child process.
@@ -282,8 +268,7 @@ func (r *Plugin) GetPricingSpec(
 		return nil, wrapRegionError(region, err)
 	}
 
-	resp, err := client.GetPricingSpec(propagateTraceID(ctx, traceID), req)
-	return resp, childStatusError(err)
+	return client.GetPricingSpec(propagateTraceID(ctx, traceID), req)
 }
 
 // GetRecommendations groups AWS resources by region, delegates in parallel, and merges results.
@@ -314,8 +299,7 @@ func (r *Plugin) GetRecommendations(
 			}
 
 			regionReq := regionRecommendationsRequest(req, resources)
-			resp, err := client.GetRecommendations(propagateTraceID(ctx, traceID), regionReq)
-			return resp, childStatusError(err)
+			return client.GetRecommendations(propagateTraceID(ctx, traceID), regionReq)
 		}
 	}
 
@@ -691,39 +675,4 @@ func wrapRegionError(region string, err error) error {
 		return st.Err()
 	}
 	return stWithDetails.Err()
-}
-
-// childStatusError converts an error from a child's Connect client into a gRPC
-// status error. The child answers over Connect, so a handler status such as
-// InvalidArgument arrives as a *connect.Error wrapped with the RPC name. The
-// gRPC server only reads a GRPCStatus method, so without this conversion the
-// host sees code Unknown. Connect and gRPC share code numbers. Error details
-// that are protobuf messages are copied across. Any other error, including a
-// context error, is returned unchanged.
-func childStatusError(err error) error {
-	if err == nil {
-		return nil
-	}
-	var connectErr *connect.Error
-	if !errors.As(err, &connectErr) {
-		return err
-	}
-
-	st := status.New(codes.Code(connectErr.Code()), connectErr.Message())
-	var details []protoadapt.MessageV1
-	for _, detail := range connectErr.Details() {
-		msg, valueErr := detail.Value()
-		if valueErr != nil {
-			continue
-		}
-		details = append(details, protoadapt.MessageV1Of(msg))
-	}
-	if len(details) == 0 {
-		return st.Err()
-	}
-	withDetails, detailErr := st.WithDetails(details...)
-	if detailErr != nil {
-		return st.Err()
-	}
-	return withDetails.Err()
 }
