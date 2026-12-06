@@ -450,6 +450,9 @@ FinFocus core discovers and communicates with the plugin via:
 3. **gRPC Communication**: Core connects to `127.0.0.1:<port>`
 4. **Lifecycle**: Core cancels context to trigger graceful shutdown
 
+When the router forwards a request to a single region, it preserves the
+child plugin’s gRPC error code, message, and details.
+
 ### Trace ID Propagation
 
 The plugin supports distributed tracing through trace ID propagation for request

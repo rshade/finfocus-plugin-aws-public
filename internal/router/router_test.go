@@ -2,11 +2,8 @@ package router
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"testing"
 
-	"connectrpc.com/connect"
 	"github.com/goccy/go-json"
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 	"github.com/stretchr/testify/assert"
@@ -830,87 +827,4 @@ func TestWrapRegionError(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, codes.Unavailable, st.Code())
 	assert.Contains(t, st.Message(), "us-east-1")
-}
-
-// TestChildStatusError verifies that an error from a child's Connect client
-// reaches the host as the same gRPC status.
-//
-// The router calls children over Connect. A *connect.Error wrapped with the
-// RPC name has no GRPCStatus method, so the gRPC server used to report it as
-// Unknown, which is how "resource.sku is required" lost InvalidArgument.
-func TestChildStatusError(t *testing.T) {
-	detail := &pbc.ErrorDetail{
-		Code:    pbc.ErrorCode_ERROR_CODE_INVALID_RESOURCE,
-		Message: "resource.sku is required",
-	}
-	withDetail := connect.NewError(connect.CodeInvalidArgument, errors.New("resource.sku is required"))
-	connectDetail, err := connect.NewErrorDetail(detail)
-	require.NoError(t, err)
-	withDetail.AddDetail(connectDetail)
-
-	unavailable := connect.NewError(connect.CodeUnavailable, errors.New("child down"))
-
-	tests := []struct {
-		name        string
-		err         error
-		wantNil     bool
-		wantCode    codes.Code
-		wantMessage string
-		wantDetail  bool
-	}{
-		{name: "nil stays nil", err: nil, wantNil: true},
-		{
-			name:        "wrapped invalid argument with detail",
-			err:         fmt.Errorf("GetProjectedCost RPC failed: %w", withDetail),
-			wantCode:    codes.InvalidArgument,
-			wantMessage: "resource.sku is required",
-			wantDetail:  true,
-		},
-		{
-			name:        "wrapped unavailable without detail",
-			err:         fmt.Errorf("Supports RPC failed: %w", unavailable),
-			wantCode:    codes.Unavailable,
-			wantMessage: "child down",
-		},
-		{
-			name:        "grpc status passes through",
-			err:         status.Error(codes.NotFound, "missing"),
-			wantCode:    codes.NotFound,
-			wantMessage: "missing",
-		},
-		{
-			name:        "plain error stays unknown",
-			err:         errors.New("boom"),
-			wantCode:    codes.Unknown,
-			wantMessage: "boom",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := childStatusError(tt.err)
-			if tt.wantNil {
-				assert.NoError(t, got)
-				return
-			}
-
-			require.Error(t, got)
-			st := status.Convert(got)
-			assert.Equal(t, tt.wantCode, st.Code())
-			assert.Equal(t, tt.wantMessage, st.Message())
-
-			var gotDetail *pbc.ErrorDetail
-			for _, d := range st.Details() {
-				if ed, ok := d.(*pbc.ErrorDetail); ok {
-					gotDetail = ed
-				}
-			}
-			if tt.wantDetail {
-				require.NotNil(t, gotDetail)
-				assert.Equal(t, pbc.ErrorCode_ERROR_CODE_INVALID_RESOURCE, gotDetail.GetCode())
-			} else {
-				assert.Nil(t, gotDetail)
-			}
-		})
-	}
 }

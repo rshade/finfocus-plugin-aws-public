@@ -81,6 +81,8 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #526 `deps`: upgraded to finfocus-spec v0.8.0 and Connect v2. The
+  router forwards the child’s gRPC code, message, and error details. [S]
 - [x] #523 `ci`: pull request region builds run one job per region,
   read from `regions.yaml`, behind a single `Build` check. The check
   passes about 5 minutes after a push instead of 31 to 39, and a new

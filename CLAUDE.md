@@ -57,6 +57,9 @@ Go 1.27+: Follow standard conventions
 - Core connects via gRPC and calls methods like `GetProjectedCost()`, `Supports()`, `Name()`
 - **One resource per RPC call** (not batch processing)
 - Uses **pluginsdk.Serve()** from `finfocus-spec/sdk/go/pluginsdk` for lifecycle management
+- The router forwards single-region errors from finfocus-spec v0.8.0’s
+  `pluginsdk.Client`, which carries the child’s code, message, and details
+  through `GRPCStatus()`. Router test handlers use Connect v2.
 - Optional web serving with CORS support via `FINFOCUS_PLUGIN_WEB_ENABLED=true`
 - Graceful shutdown on context cancellation
 
