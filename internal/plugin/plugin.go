@@ -37,6 +37,8 @@ type AWSPublicPlugin struct {
 	maxBatchSize     int            // configured max batch size for recommendations (read-only after init)
 	strictValidation bool           // fail-fast on invalid resources in recommendations (read-only after init)
 	typeRegistry     *pluginsdk.TypeRegistry
+
+	supportUpgradeHorizonDays int
 }
 
 // NewAWSPublicPlugin creates and returns a configured AWSPublicPlugin for the given AWS region.
@@ -120,6 +122,8 @@ func NewAWSPublicPlugin(
 		maxBatchSize:     maxBatchSize,
 		strictValidation: strictValidation,
 		typeRegistry:     typeregistry.New(),
+
+		supportUpgradeHorizonDays: supportUpgradeHorizonDays(logger),
 	}
 }
 

@@ -7,11 +7,19 @@
 package pluginsettings
 
 import (
+	"strconv"
+
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 )
 
 // defaultOff is the default for boolean settings that are disabled unless set.
 const defaultOff = "false"
+
+// SupportUpgradeHorizonEnv configures when to recommend a support upgrade.
+const SupportUpgradeHorizonEnv = "FINFOCUS_SUPPORT_UPGRADE_HORIZON_DAYS"
+
+// DefaultSupportUpgradeHorizonDays is the default lookahead for standard support deadlines.
+const DefaultSupportUpgradeHorizonDays = 90
 
 // Region returns the settings read by a region-specific plugin binary.
 // Every call returns fresh messages, so callers may keep or modify the result.
@@ -57,7 +65,8 @@ func Router() []*pbc.PluginSetting {
 	return append(settings, shared()...)
 }
 
-// shared returns the settings both binaries read: logging and web serving.
+// shared returns settings available through either binary. The router passes
+// the support upgrade horizon to its region children in their environment.
 func shared() []*pbc.PluginSetting {
 	return []*pbc.PluginSetting{
 		{
@@ -101,6 +110,13 @@ func shared() []*pbc.PluginSetting {
 			DefaultValue: defaultOff,
 			Env:          "FINFOCUS_PLUGIN_HEALTH_ENDPOINT",
 			Description:  "Expose an HTTP health endpoint. Applies only when web serving is enabled.",
+		},
+		{
+			Key:          "support_upgrade_horizon_days",
+			Type:         pbc.PluginSettingType_PLUGIN_SETTING_TYPE_INT,
+			DefaultValue: strconv.Itoa(DefaultSupportUpgradeHorizonDays),
+			Env:          SupportUpgradeHorizonEnv,
+			Description:  "Lookahead in days for support upgrade recommendations. Zero limits advice to resources already in extended support.",
 		},
 	}
 }

@@ -731,6 +731,11 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
 - The Aurora path uses Aurora instance rows for versioned cluster resources
   with an instance class. Shared storage, I/O, and Serverless capacity are
   outside that estimate. Unpriced phases omit `monthly_cost`.
+- `GetRecommendations` uses the same priced windows for one
+  `version_upgrade` recommendation per eligible resource. Savings equal
+  the paid extended price minus the standard price. The horizon setting
+  `FINFOCUS_SUPPORT_UPGRADE_HORIZON_DAYS` defaults to 90 days and is inherited
+  by region children when the router launches them.
 - `GetActualCost` and `GetPricingSpec` use explicit support settings.
   The golden tests pin legacy pricing fields and the lifecycle tests verify
   calendar-driven pricing and dates.

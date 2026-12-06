@@ -484,7 +484,7 @@ func (p *AWSPublicPlugin) dynamoDBPricingSpec(resource *pbc.ResourceDescriptor) 
 
 // eksPricingSpec returns the pricing specification for EKS clusters.
 func (p *AWSPublicPlugin) eksPricingSpec(resource *pbc.ResourceDescriptor) *pbc.PricingSpec {
-	supportType := "standard"
+	supportType := supportTypeStandard
 	if s := firstTag(pricingTags(resource), aliasSupportType, tagEKSUpgradePolicy); s != "" {
 		supportType = s
 	}

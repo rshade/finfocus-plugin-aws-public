@@ -257,6 +257,14 @@ the engine and version. Aurora can report known dates without a class.
   existing base estimate can still be shown for a retired version. Historical `GetActualCost` and `GetPricingSpec` continue to use explicit
   support settings.
 
+**Version upgrade recommendations**
+
+For a covered resource, `GetRecommendations` can suggest upgrading to a
+version in standard support. It estimates the monthly extended-support fee
+avoided and shows the AWS support deadline and its source. Set
+`FINFOCUS_SUPPORT_UPGRADE_HORIZON_DAYS` to change the default window of 90 days.
+Set it to `0` to show recommendations only after extended support starts.
+
 ### Carbon Estimation
 
 AWS resources include carbon footprint estimation using the

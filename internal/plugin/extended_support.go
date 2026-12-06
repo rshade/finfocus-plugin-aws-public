@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	supportTypeStandard = "standard"
 	// supportTypeExtended is the support_type value that adds the fee.
 	supportTypeExtended = "extended"
 	// tagExtendedSupportYear selects the pricing year: "1-2" (default) or "3".

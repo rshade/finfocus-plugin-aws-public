@@ -1536,7 +1536,7 @@ func (p *AWSPublicPlugin) estimateEKS(
 	// Track defaults for metadata enrichment
 	var dt DefaultsTracker
 	if !supportTypeExplicit {
-		dt.Add("support_type", "standard", KindConfig)
+		dt.Add(aliasSupportType, supportTypeStandard, KindConfig)
 	}
 
 	resp := &pbc.GetProjectedCostResponse{
