@@ -257,14 +257,14 @@ func lifecycleSKUOptional(service string, resource *pbc.ResourceDescriptor) bool
 	}
 	switch service {
 	case serviceEKS:
-		return pricingTags(resource)[tagEngineVersion] != ""
+		return strings.TrimSpace(pricingTags(resource)[tagEngineVersion]) != ""
 	case serviceRDS:
 		if !auroraResourceType(resource.GetResourceType()) {
 			return false
 		}
 		tags := pricingTags(resource)
 		product := rdsSupportProduct(resolveRDSEngine(tags))
-		return tags[tagEngineVersion] != "" &&
+		return strings.TrimSpace(tags[tagEngineVersion]) != "" &&
 			auroraSupportProduct(product)
 	default:
 		return false

@@ -602,13 +602,16 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
   A tag `instanceTypes` value is comma-split, because the host joins lists.
   The `eks/cluster` fallback in `detectService` is token-aware, so
   `aws:eks/clusterPolicy:ClusterPolicy` stays unsupported.
-- `sku`: Not used (cluster type determined by tags)
-- Support tier: `support_type`, with aliases `upgradePolicy` and
-  `supportType` (lowercased). Terraform
-  `upgrade_policy: [{support_type: EXTENDED}]` arrives as the string
-  `EXTENDED`. The unset default stays `standard`.
-  - "standard": $0.10/hour
-  - "extended": $0.50/hour
+- The `cluster-extended` SKU and `support_type` (`supportType`) explicitly
+  select pricing. The ordinary `cluster` SKU allows calendar-based pricing.
+- With a covered Kubernetes `version`, the calendar selects the pricing tier
+  when there is no explicit override. `upgradePolicy` (`upgrade_policy`) is
+  separate. `STANDARD` selects standard pricing, and `EXTENDED` lets the
+  version follow the calendar. Without a matching calendar entry, the legacy
+  estimate uses the configured tier or defaults to standard.
+- The standard control-plane rate is $0.10 per hour in us-east-1. AWS lists a
+  separate $0.50 per hour extended-support premium, which brings the full
+  extended rate to $0.60 per hour.
 - Assumptions (hardcoded for v1):
   - `hoursPerMonth = 730` (24×7 on-demand)
 - `unit_price`: Hourly cluster management fee from pricing data
@@ -984,7 +987,7 @@ and excluded helps users accurately estimate total infrastructure costs.
 | EFS | Storage per class, provisioned throughput above baseline, elastic read/write GB, optional IA/Archive access | Backups, replication, data transfer, small-file overhead | ✅ gCO2e (HDD storage) |
 | Elastic IP | Public IPv4 address hours (in-use or idle rate) | Free tier, data transfer, BYOIP | N/A |
 
-**Note:** EKS estimates control plane only ($0.10/hr standard, $0.50/hr extended). Estimate worker nodes separately as EC2.
+**Note:** EKS estimates control plane only ($0.10/hr standard, $0.60/hr extended in us-east-1). Estimate worker nodes separately as EC2.
 
 Gateway Load Balancers return $0 with billing detail `Gateway Load Balancer (GWLB) pricing is not supported`. CloudWatch metric alarms return $0 with billing detail `CloudWatch alarm pricing is not supported`.
 

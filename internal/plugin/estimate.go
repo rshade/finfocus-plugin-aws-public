@@ -131,7 +131,7 @@ func (p *AWSPublicPlugin) estimateSupportLifecycle(
 		Provider: providerAWS, ResourceType: resourceType, Region: region, Attributes: req.GetAttributes(),
 	}
 	tags := pricingTags(resource)
-	if tags[tagEngineVersion] == "" {
+	if strings.TrimSpace(tags[tagEngineVersion]) == "" {
 		return nil
 	}
 

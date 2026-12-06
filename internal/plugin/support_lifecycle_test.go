@@ -51,8 +51,8 @@ func TestSupportLifecycleCostRPCs(t *testing.T) {
 		},
 		{
 			name: "eks", resourceType: "aws:eks/cluster:Cluster", sku: "cluster",
-			product: "eks", version: "1.34",
-			attributes:   map[string]any{"version": "1.34"},
+			product: "eks", version: " 1.34 ",
+			attributes:   map[string]any{"version": " 1.34 "},
 			wantStandard: 73, wantExtended: 438,
 		},
 	}
@@ -249,4 +249,35 @@ func TestEKSExtendedUpgradePolicyFollowsVersionDates(t *testing.T) {
 	after, err := p.estimateEKS("test", resource, lifecycleDate("2026-12-02"))
 	require.NoError(t, err)
 	assert.InDelta(t, 438, after.GetCostPerMonth(), 1e-9)
+}
+
+func TestEKSBlankVersionKeepsLegacySKURequirements(t *testing.T) {
+	prices := newMockPricingClient("us-east-1", "USD")
+	prices.eksStandardPrice = 0.10
+	p := NewAWSPublicPlugin("us-east-1", "test", prices, zerolog.Nop())
+	attrs, err := structpb.NewStruct(map[string]any{"version": " \t "})
+	require.NoError(t, err)
+	estimate, err := p.EstimateCost(t.Context(), &pbc.EstimateCostRequest{
+		ResourceType: "aws:eks/cluster:Cluster", Attributes: attrs,
+	})
+	require.NoError(t, err)
+	assert.Zero(t, estimate.GetCostMonthly())
+	assert.Nil(t, estimate.GetSupportLifecycle())
+
+	_, err = p.GetProjectedCost(t.Context(), &pbc.GetProjectedCostRequest{Resource: &pbc.ResourceDescriptor{
+		Provider: "aws", ResourceType: "aws:eks/cluster:Cluster", Region: "us-east-1", Attributes: attrs,
+	}})
+	requireInvalidResource(t, err, "resource.sku is required (use mapping helpers)")
+}
+
+func TestGetPricingSpecEKSVersionWithoutSKU(t *testing.T) {
+	prices := newMockPricingClient("us-east-1", "USD")
+	prices.eksStandardPrice = 0.10
+	p := NewAWSPublicPlugin("us-east-1", "test", prices, zerolog.Nop())
+	spec, err := p.GetPricingSpec(t.Context(), &pbc.GetPricingSpecRequest{Resource: &pbc.ResourceDescriptor{
+		Provider: "aws", ResourceType: "aws:eks/cluster:Cluster", Region: "us-east-1",
+		Tags: map[string]string{"version": "1.34"},
+	}})
+	require.NoError(t, err)
+	assert.InDelta(t, 0.10, spec.GetSpec().GetRatePerUnit(), 1e-9)
 }

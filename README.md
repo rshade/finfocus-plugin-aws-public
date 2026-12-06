@@ -174,8 +174,10 @@ Each region has its own binary to minimize size and ensure accurate pricing:
   | `db2-se`, `db2-ae`, `db2-ce` | Db2 Standard, Advanced, Community |
   | `oracle`, `sqlserver` | that engine, with the default edition |
 
-- With no engine, or an engine the plugin does not price (Aurora, RDS
-  Custom), the estimate uses MySQL and says the engine was defaulted.
+- The estimate defaults to MySQL when the engine is absent or unsupported,
+  including RDS Custom. The response records the engine as defaulted.
+  Aurora follows that fallback unless the request supplies an engine
+  version for an RDS cluster or cluster instance.
 - `licenseModel` (alias `license_model`) selects the license model:
 
   | `licenseModel` | Priced as |
@@ -232,6 +234,8 @@ For a version covered by the embedded AWS calendar, `GetProjectedCost` and
 `EstimateCost` report `support_lifecycle` with the current phase, dated
 windows, and monthly estimates where rates are available. RDS, Aurora, and
 ElastiCache read `engineVersion` or `engine_version`. EKS reads `version`.
+For ordinary RDS `EstimateCost` requests, include an instance class with
+the engine and version. Aurora can report known dates without a class.
 
 - With no explicit support pricing override, the calendar selects the current
   fee and its price band. A published price alone never selects the phase.
