@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.2](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.1...v0.3.2) (2026-12-06)
+
+
+### Features
+
+* **pricing:** report AWS support lifecycle and phase prices ([#529](https://github.com/rshade/finfocus-plugin-aws-public/issues/529)) ([9cd3ca7](https://github.com/rshade/finfocus-plugin-aws-public/commit/9cd3ca774459b58845ba0cba2d671167b3af88da))
+* **recommendations:** suggest version upgrades before support fees ([#531](https://github.com/rshade/finfocus-plugin-aws-public/issues/531)) ([8d4297e](https://github.com/rshade/finfocus-plugin-aws-public/commit/8d4297e0279e5a21665c49575070036fe0f501bb)), closes [#513](https://github.com/rshade/finfocus-plugin-aws-public/issues/513)
+
+
+### Documentation
+
+* add the FinFocus logo to the README ([#528](https://github.com/rshade/finfocus-plugin-aws-public/issues/528)) ([4909382](https://github.com/rshade/finfocus-plugin-aws-public/commit/49093825e891ba0282513db7fd1ca88c5d795b39))
+
 ## [0.3.1](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.0...v0.3.1) (2026-12-04)
 
 
