@@ -1,5 +1,8 @@
 # FinFocus AWS Public Plugin
 
+![FinFocus](assets/finfocus-logo-horizontal-light.svg#gh-light-mode-only)
+![FinFocus](assets/finfocus-logo-horizontal-dark.svg#gh-dark-mode-only)
+
 A gRPC-based cost estimation plugin for
 [FinFocus](https://github.com/rshade/finfocus) that estimates AWS
 infrastructure costs using publicly available AWS on-demand pricing data.
