@@ -295,7 +295,7 @@ func TestClient_EKSClusterPricePerHour(t *testing.T) {
 
 	// Extended support pricing may or may not be available depending on the pricing data
 	if extendedFound {
-		// Verify extended price is reasonable (should be around $0.50/hour)
+		// Verify extended price is reasonable (should be around $0.60/hour)
 		if extendedPrice <= 0 {
 			t.Errorf("EKS extended price should be positive, got: %v", extendedPrice)
 		}

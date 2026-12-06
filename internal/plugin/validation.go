@@ -112,7 +112,7 @@ func (p *AWSPublicPlugin) validateProjectedCostRequestWithResolver(
 	resource := canonicalizeResource(svcType, req.GetResource())
 
 	// Zero-cost resources and SKU-optional services skip the SDK SKU check.
-	if IsZeroCostService(svcType) || skuOptional(svcType) {
+	if IsZeroCostService(svcType) || skuOptional(svcType) || lifecycleSKUOptional(svcType, resource) {
 		if err := p.validateSKUOptionalRequest(traceID, req, resource, svcType); err != nil {
 			return nil, err
 		}

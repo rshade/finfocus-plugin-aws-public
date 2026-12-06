@@ -207,7 +207,7 @@ func (p *AWSPublicPlugin) elastiCacheExtendedSupportFee(
 // for messages, or the input when it is not a known engine.
 func displayCacheEngine(engine string) string {
 	switch strings.ToLower(engine) {
-	case "redis":
+	case engineRedis:
 		return "Redis"
 	case "memcached":
 		return "Memcached"

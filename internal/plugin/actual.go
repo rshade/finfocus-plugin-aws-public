@@ -251,7 +251,7 @@ func (p *AWSPublicPlugin) getProjectedForResource(
 	case serviceEBS:
 		return p.estimateEBS(traceID, resource)
 	case serviceEKS:
-		return p.estimateEKS(traceID, resource)
+		return p.estimateEKS(traceID, resource, time.Time{})
 	case serviceEKSNodeGroup:
 		return p.estimateEKSNodeGroup(traceID, resource)
 	case serviceELB:
@@ -263,7 +263,7 @@ func (p *AWSPublicPlugin) getProjectedForResource(
 	case serviceCloudWatch:
 		return p.estimateCloudWatch(traceID, resource)
 	case serviceElastiCache:
-		return p.estimateElastiCache(traceID, resource)
+		return p.estimateElastiCache(traceID, resource, time.Time{})
 	case serviceASG:
 		return p.estimateASG(traceID, resource)
 	case serviceEKSFargate:
@@ -275,7 +275,7 @@ func (p *AWSPublicPlugin) getProjectedForResource(
 	case serviceLambda:
 		return p.estimateLambda(traceID, resource)
 	case serviceRDS:
-		return p.estimateRDS(traceID, resource)
+		return p.estimateRDS(traceID, resource, time.Time{})
 	case serviceDynamoDB:
 		return p.estimateDynamoDB(traceID, resource)
 	case serviceEFS:

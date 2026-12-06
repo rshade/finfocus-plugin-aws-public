@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	aliasArch        = "arch"
-	aliasSupportType = "support_type"
+	aliasArch           = "arch"
+	aliasSupportType    = "support_type"
+	tagEKSUpgradePolicy = "upgrade_policy"
 	// keySupportTypeCamel is the Pulumi spelling of support_type.
 	keySupportTypeCamel = "supportType"
 	skuOnDemand         = "on-demand"
@@ -54,6 +55,7 @@ var serviceAliases = map[string][]aliasPair{
 		{from: "writeRequestsPerMonth", to: "write_requests_per_month"},
 	},
 	serviceElastiCache: {
+		{from: "engineVersion", to: tagEngineVersion},
 		{from: "numCacheNodes", to: "num_nodes"},
 		{from: "num_cache_nodes", to: "num_nodes"},
 		{from: "nodeType", to: "node_type"},
@@ -68,7 +70,8 @@ var serviceAliases = map[string][]aliasPair{
 		{from: "avgDurationMs", to: "avg_duration_ms"},
 	},
 	serviceEKS: {
-		{from: "upgradePolicy", to: aliasSupportType},
+		{from: "version", to: tagEngineVersion},
+		{from: "upgradePolicy", to: tagEKSUpgradePolicy},
 		{from: keySupportTypeCamel, to: aliasSupportType},
 	},
 	serviceASG: {
@@ -183,7 +186,9 @@ func canonicalizeResource(service string, resource *pbc.ResourceDescriptor) *pbc
 func normalizeAliasValue(canonical, raw string) string {
 	value := strings.TrimSpace(raw)
 	switch canonical {
-	case aliasSupportType:
+	case tagEngineVersion:
+		return raw
+	case aliasSupportType, tagEKSUpgradePolicy:
 		return strings.ToLower(value)
 	case aliasArch:
 		if i := strings.IndexByte(value, ','); i >= 0 {

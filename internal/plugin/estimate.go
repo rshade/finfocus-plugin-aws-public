@@ -92,29 +92,63 @@ func (p *AWSPublicPlugin) EstimateCost(
 		}, nil
 	}
 
-	var costMonthly float64
+	response := &pbc.EstimateCostResponse{Currency: currencyUSD}
 
 	switch resourceInfo.module {
 	case serviceEC2:
-		costMonthly = p.estimateEC2FromAttrs(traceID, resourceInfo.resource, in)
+		response.CostMonthly = p.estimateEC2FromAttrs(traceID, resourceInfo.resource, in)
 	case serviceEBS:
-		costMonthly = p.estimateEBSFromAttrs(traceID, resourceInfo.resource, in)
+		response.CostMonthly = p.estimateEBSFromAttrs(traceID, resourceInfo.resource, in)
 	default:
-		// Unsupported module - return $0
-		costMonthly = 0
+		if supportErr := p.estimateSupportLifecycle(ctx, req, region, response); supportErr != nil {
+			return nil, supportErr
+		}
 	}
 
 	p.traceLogger(traceID, "EstimateCost").Info().
 		Str("pulumi_type", req.GetResourceType()).
 		Str("aws_region", region).
-		Float64(pluginsdk.FieldCostMonthly, costMonthly).
+		Float64(pluginsdk.FieldCostMonthly, response.GetCostMonthly()).
 		Int64(pluginsdk.FieldDurationMs, time.Since(start).Milliseconds()).
 		Msg("cost estimated")
 
-	return &pbc.EstimateCostResponse{
-		Currency:    currencyUSD,
-		CostMonthly: costMonthly,
-	}, nil
+	return response, nil
+}
+
+// estimateSupportLifecycle uses the projected-cost path for versioned resources
+// with lifecycle pricing. EstimateCost's older unsupported cases return zero.
+func (p *AWSPublicPlugin) estimateSupportLifecycle(
+	ctx context.Context, req *pbc.EstimateCostRequest, region string, response *pbc.EstimateCostResponse,
+) error {
+	resourceType := req.GetResourceType()
+	service := detectService(normalizeResourceType(resourceType))
+	switch service {
+	case serviceRDS, serviceElastiCache, serviceEKS:
+	default:
+		return nil
+	}
+	resource := &pbc.ResourceDescriptor{
+		Provider: providerAWS, ResourceType: resourceType, Region: region, Attributes: req.GetAttributes(),
+	}
+	tags := pricingTags(resource)
+	if tags[tagEngineVersion] == "" {
+		return nil
+	}
+
+	if service == serviceRDS {
+		resource.Sku = extractAWSSKU(tags)
+		if resource.GetSku() == "" && !lifecycleSKUOptional(service, resource) {
+			return nil
+		}
+	}
+	projection, err := p.GetProjectedCost(ctx, &pbc.GetProjectedCostRequest{Resource: resource})
+	if err != nil {
+		return err
+	}
+	response.Currency = projection.GetCurrency()
+	response.CostMonthly = projection.GetCostPerMonth()
+	response.SupportLifecycle = projection.GetSupportLifecycle()
+	return nil
 }
 
 // resourceTypeInfo holds parsed Pulumi resource type information.

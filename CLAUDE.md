@@ -627,7 +627,7 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
   Standard Two, `sqlserver-ee|se|web|ex|dev-ee` to SQL Server Enterprise,
   Standard, Web, Express, Enterprise Developer, `db2-se|ae|ce` to Db2
   Standard, Advanced, Community. `oracle` and `sqlserver` name no edition.
-  An absent or unrecognized engine (Aurora, `custom-*`) is MySQL, defaulted
+  The legacy estimator defaults to MySQL for an absent or unsupported engine
 - The RDS index keeps every eligible variant per `instanceType/databaseEngine`
   (`[]RDSInstanceVariant`). `RDSInstancePrice(RDSInstanceQuery)` filters by
   edition and license model and picks the most preferred match: rank
@@ -711,36 +711,26 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
 - `billing_detail`: `RDS <class> <engine> [<edition>] [(<model>)], 730 hrs/month + <size>GB <type> storage`,
   plus a `(... defaulted ...)` note for each defaulted value
 
-### Extended support (RDS, ElastiCache)
+### Support lifecycle
 
-- Requested only by `support_type=extended` (alias `supportType`, any case).
-  The phase is never inferred from `engine_version`.
-- `extended_support_year` (alias `extendedSupportYear`): `1-2` default
-  (`1`, `2` also accepted) or `3`. An empty value is the default and is
-  recorded as `extended_support_year=1-2` in `defaults_applied`. Any other
-  value returns `InvalidArgument` with `ERROR_CODE_INVALID_RESOURCE`, and is
-  not read at all without `support_type=extended`.
-- RDS fee: rate per vCPU-hour for `databaseEngine`, `engineMajorVersion`, and
-  year, times the `vcpu` of the indexed instance row (it varies by engine for
-  some classes), times 730. `engine_version` (alias `engineVersion`) is
-  matched by longest dotted prefix (`8.0.35` to `8.0`; `8.4.3` matches
-  nothing). With no engine input the fee uses MySQL, like the base rate.
-- RDS rows have no `productFamily`; they are matched by attributes, and only
-  `vCPU-hour` units are kept (Aurora Serverless v2 `ACU-Hr` rows share a key).
-- ElastiCache fee: rate per node-hour (`ExtendedSupportYr1_Yr2-NodeUsage` or
-  `ExtendedSupportYr3-NodeUsage`, region prefix in every region, us-east-1
-  included) times nodes times 730. Redis OSS only.
-- A priced fee sets `cost_breakdown` (RDS `compute`, `storage`,
-  `extended_support`; ElastiCache `compute`, `extended_support`) and
-  `cost_per_month` is their sum. Tests must run every breakdown through
-  `pluginsdk.ValidateGetProjectedCostResponse`; the SDK server does not.
-- A requested fee that cannot be priced leaves the response unchanged except
-  for the billing detail suffix `(extended support not priced: <reason>)`.
-- `GetActualCost` includes the fee through the same estimators.
-  `GetPricingSpec` for RDS adds one assumption line. `EstimateCost` still
-  returns $0 for both services.
-- `testdata/golden/extended_support/` pins responses without the fee;
-  `go test ./internal/plugin/ -run TestGolden_ -update-golden` rewrites them.
+- `internal/plugin/data/support-calendar.csv` is the AWS major-version
+  snapshot cited in `CONTEXT.md`. Update `supportCalendarChecked` when the
+  dates are reviewed. Dates are UTC and ends are exclusive.
+- `GetProjectedCost` and versioned `EstimateCost` requests share the
+  estimators and report typed `support_lifecycle` windows. RDS, Aurora, and
+  ElastiCache use `engineVersion` and `engine_version`; EKS uses `version`.
+- The lifecycle uses AWS support dates independently of rate availability.
+  Extended support may start before paid billing. An explicit
+  `support_type` overrides pricing and leaves the calendar phase intact.
+- RDS and provisioned Aurora use per-vCPU-hour rates. ElastiCache Redis OSS
+  uses node-hour rates. A priced premium goes in `cost_breakdown.extended_support`.
+  EKS adds the extended-support premium to the standard control-plane rate.
+- The Aurora path uses Aurora instance rows for versioned cluster resources
+  with an instance class. Shared storage, I/O, and Serverless capacity are
+  outside that estimate. Unpriced phases omit `monthly_cost`.
+- `GetActualCost` and `GetPricingSpec` use explicit support settings.
+  The golden tests pin legacy pricing fields and the lifecycle tests verify
+  calendar-driven pricing and dates.
 
 ### Auto Scaling Groups (ASG)
 
