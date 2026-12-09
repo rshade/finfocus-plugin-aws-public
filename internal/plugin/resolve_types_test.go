@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/rshade/finfocus-plugin-aws-public/internal/typeregistry"
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/typeregistry"
 )
 
 func newResolveTestPlugin() *AWSPublicPlugin {
@@ -155,7 +155,7 @@ func TestTerraformMappings_AllTokensRouteToSupportedServices(t *testing.T) {
 		serviceEIP: true,
 	}
 
-	for tfType, pulumiToken := range typeregistry.TerraformMappings {
+	for tfType, pulumiToken := range typeregistry.TerraformMappings() {
 		t.Run(tfType, func(t *testing.T) {
 			service := detectService(normalizeResourceType(pulumiToken))
 			assert.True(t, supported[service] || IsZeroCostService(service),

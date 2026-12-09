@@ -22,7 +22,7 @@ import (
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginid"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginsettings"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pricing"
-	"github.com/rshade/finfocus-plugin-aws-public/internal/typeregistry"
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/typeregistry"
 )
 
 // AWSPublicPlugin implements the pluginsdk.Plugin interface for AWS public pricing.

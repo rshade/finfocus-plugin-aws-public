@@ -18,7 +18,7 @@ import (
 
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginid"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginsettings"
-	"github.com/rshade/finfocus-plugin-aws-public/internal/typeregistry"
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/typeregistry"
 )
 
 // awsProvider is the only cloud provider this router can price.
