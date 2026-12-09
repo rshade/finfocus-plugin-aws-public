@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.3](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.2...v0.3.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/rshade/finfocus-plugin-aws-public to v0.3.2 ([#533](https://github.com/rshade/finfocus-plugin-aws-public/issues/533)) ([e6cfcc9](https://github.com/rshade/finfocus-plugin-aws-public/commit/e6cfcc9610dea3c4cc6863eadf782ad936b282e9))
+
+
+### Documentation
+
+* **readme:** link FinFocus to finfocus.dev ([#534](https://github.com/rshade/finfocus-plugin-aws-public/issues/534)) ([1ed5e2c](https://github.com/rshade/finfocus-plugin-aws-public/commit/1ed5e2c9d53b7f86a9513508cad8bd0ede2ee61b))
+
 ## [0.3.2](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.1...v0.3.2) (2026-12-06)
 
 
