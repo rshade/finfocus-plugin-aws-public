@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pricing"
-	"github.com/rshade/finfocus-plugin-aws-public/internal/typeregistry"
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/typeregistry"
 )
 
 // TestTerraformStateFixtures prices one Terraform state v4 fixture for every
@@ -35,7 +35,7 @@ func TestTerraformStateFixtures(t *testing.T) {
 	plugin := newTerraformFixturePlugin(t)
 	dir := terraformFixtureDir(t)
 
-	for tfType, pulumiType := range typeregistry.TerraformMappings {
+	for tfType, pulumiType := range typeregistry.TerraformMappings() {
 		t.Run(tfType, func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join(dir, tfType+".tfstate"))
 			require.NoError(t, err)
@@ -73,11 +73,11 @@ func TestTerraformMappingsHaveFixtures(t *testing.T) {
 		}
 		tfType := strings.TrimSuffix(entry.Name(), ".tfstate")
 		seen[tfType] = true
-		if _, ok := typeregistry.TerraformMappings[tfType]; !ok {
+		if _, ok := typeregistry.TerraformMappings()[tfType]; !ok {
 			t.Errorf("fixture %s has no TerraformMappings entry", entry.Name())
 		}
 	}
-	for tfType := range typeregistry.TerraformMappings {
+	for tfType := range typeregistry.TerraformMappings() {
 		if !seen[tfType] {
 			t.Errorf("TerraformMappings %s has no fixture", tfType)
 		}

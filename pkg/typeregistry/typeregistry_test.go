@@ -9,14 +9,14 @@ import (
 
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 
-	"github.com/rshade/finfocus-plugin-aws-public/internal/typeregistry"
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/typeregistry"
 )
 
 // TestNew_RegistersAllTerraformMappings verifies that New registers every entry
 // in TerraformMappings, so no mapping is silently dropped at construction.
 func TestNew_RegistersAllTerraformMappings(t *testing.T) {
 	registry := typeregistry.New()
-	assert.Equal(t, len(typeregistry.TerraformMappings), registry.Len())
+	assert.Equal(t, len(typeregistry.TerraformMappings()), registry.Len())
 }
 
 // TestResolve_KnownTypes verifies that each Terraform type in TerraformMappings
@@ -24,7 +24,7 @@ func TestNew_RegistersAllTerraformMappings(t *testing.T) {
 func TestResolve_KnownTypes(t *testing.T) {
 	registry := typeregistry.New()
 
-	for tfType, expectedToken := range typeregistry.TerraformMappings {
+	for tfType, expectedToken := range typeregistry.TerraformMappings() {
 		t.Run(tfType, func(t *testing.T) {
 			resp := registry.Resolve(&pbc.ResolveResourceTypesRequest{
 				SourceFormat: pbc.SourceFormat_SOURCE_FORMAT_TERRAFORM,
@@ -38,6 +38,23 @@ func TestResolve_KnownTypes(t *testing.T) {
 			assert.True(t, mapping.GetSupported())
 		})
 	}
+}
+
+// TestTerraformMappings_ReturnsCopy verifies that another plugin importing the
+// table cannot change what this registry resolves.
+func TestTerraformMappings_ReturnsCopy(t *testing.T) {
+	mappings := typeregistry.TerraformMappings()
+	mappings["aws_instance"] = "aws:changed/by:Caller"
+	delete(mappings, "aws_ebs_volume")
+
+	assert.Equal(t, "aws:ec2/instance:Instance", typeregistry.TerraformMappings()["aws_instance"])
+	assert.Contains(t, typeregistry.TerraformMappings(), "aws_ebs_volume")
+
+	resp := typeregistry.New().Resolve(&pbc.ResolveResourceTypesRequest{
+		SourceFormat: pbc.SourceFormat_SOURCE_FORMAT_TERRAFORM,
+		SourceTypes:  []string{"aws_instance"},
+	})
+	assert.Equal(t, "aws:ec2/instance:Instance", resp.GetMappings()["aws_instance"].GetPulumiToken())
 }
 
 // TestResolve_UnknownTypeOmitted verifies that unrecognized Terraform types are
