@@ -1,0 +1,197 @@
+{
+  "aws-native:ec2:Instance": {
+    "attributes": {
+      "availabilityZone": "us-east-1a",
+      "imageId": "ami-0abcdef1234567890",
+      "instanceType": "t3.micro",
+      "tags": [
+        {
+          "key": "team",
+          "value": "platform"
+        }
+      ]
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws-native:ec2:Instance",
+    "sku": "t3.micro",
+    "tags": {
+      "availabilityZone": "us-east-1a",
+      "imageId": "ami-0abcdef1234567890",
+      "instanceType": "t3.micro",
+      "tags": "platform"
+    }
+  },
+  "aws-native:ec2:Volume": {
+    "attributes": {
+      "availabilityZone": "us-east-1a",
+      "size": 100,
+      "volumeType": "gp3"
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws-native:ec2:Volume",
+    "sku": "gp3",
+    "tags": {
+      "availabilityZone": "us-east-1a",
+      "size": "100",
+      "volumeType": "gp3"
+    }
+  },
+  "aws-native:iam:Role": {
+    "attributes": {
+      "assumeRolePolicyDocument": {
+        "Statement": [
+          {
+            "Action": "sts:AssumeRole",
+            "Effect": "Allow",
+            "Principal": {
+              "Service": "lambda.amazonaws.com"
+            }
+          }
+        ],
+        "Version": "2012-10-17"
+      },
+      "roleName": "role-ff612ca"
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws-native:iam:Role",
+    "tags": {
+      "assumeRolePolicyDocument": "map[Statement:[map[Action:sts:AssumeRole Effect:Allow Principal:map[Service:lambda.amazonaws.com]]] Version:2012-10-17]",
+      "assumeRolePolicyDocument.Statement.0.Action": "sts:AssumeRole",
+      "assumeRolePolicyDocument.Statement.0.Effect": "Allow",
+      "assumeRolePolicyDocument.Statement.0.Principal.Service": "lambda.amazonaws.com",
+      "assumeRolePolicyDocument.Version": "2012-10-17",
+      "roleName": "role-ff612ca"
+    }
+  },
+  "aws-native:lambda:WebFunction": {
+    "attributes": {
+      "functionName": "probe-web-fn"
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws-native:lambda:WebFunction",
+    "tags": {
+      "functionName": "probe-web-fn"
+    }
+  },
+  "aws-native:rds:DbInstance": {
+    "attributes": {
+      "allocatedStorage": "20",
+      "dbInstanceClass": "db.t3.micro",
+      "engine": "mysql",
+      "masterUsername": "admin"
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws-native:rds:DbInstance",
+    "sku": "db.t3.micro",
+    "tags": {
+      "allocatedStorage": "20",
+      "dbInstanceClass": "db.t3.micro",
+      "engine": "mysql",
+      "masterUsername": "admin"
+    }
+  },
+  "aws:ebs/volume:Volume": {
+    "attributes": {
+      "availabilityZone": "us-east-1a",
+      "region": "us-east-1",
+      "size": 100,
+      "tagsAll": {},
+      "type": "gp3"
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws:ebs/volume:Volume",
+    "sku": "gp3",
+    "tags": {
+      "__defaults": "",
+      "availabilityZone": "us-east-1a",
+      "region": "us-east-1",
+      "size": "100",
+      "tagsAll": "map[]",
+      "type": "gp3"
+    }
+  },
+  "aws:ec2/instance:Instance": {
+    "attributes": {
+      "ami": "ami-0abcdef1234567890",
+      "availabilityZone": "us-east-1a",
+      "instanceType": "t3.micro",
+      "region": "us-east-1",
+      "sourceDestCheck": true,
+      "tags": {
+        "team": "platform"
+      },
+      "tagsAll": {
+        "team": "platform"
+      }
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws:ec2/instance:Instance",
+    "sku": "t3.micro",
+    "tags": {
+      "__defaults": "sourceDestCheck",
+      "ami": "ami-0abcdef1234567890",
+      "availabilityZone": "us-east-1a",
+      "instanceType": "t3.micro",
+      "region": "us-east-1",
+      "sourceDestCheck": "true",
+      "tags": "platform",
+      "tagsAll": "platform"
+    }
+  },
+  "aws:iam/role:Role": {
+    "attributes": {
+      "assumeRolePolicy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
+      "maxSessionDuration": 3600,
+      "name": "role-38b6b29",
+      "path": "/",
+      "tagsAll": {}
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws:iam/role:Role",
+    "tags": {
+      "__defaults": "maxSessionDuration,name,path",
+      "assumeRolePolicy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
+      "maxSessionDuration": "3600",
+      "name": "role-38b6b29",
+      "path": "/",
+      "tagsAll": "map[]"
+    }
+  },
+  "aws:rds/instance:Instance": {
+    "attributes": {
+      "allocatedStorage": 20,
+      "autoMinorVersionUpgrade": true,
+      "deleteAutomatedBackups": true,
+      "engine": "mysql",
+      "identifier": "db82c9f29",
+      "instanceClass": "db.t3.micro",
+      "region": "us-east-1",
+      "tagsAll": {},
+      "username": "admin"
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws:rds/instance:Instance",
+    "sku": "db.t3.micro",
+    "tags": {
+      "__defaults": "autoMinorVersionUpgrade,deleteAutomatedBackups,identifier",
+      "allocatedStorage": "20",
+      "autoMinorVersionUpgrade": "true",
+      "deleteAutomatedBackups": "true",
+      "engine": "mysql",
+      "identifier": "db82c9f29",
+      "instanceClass": "db.t3.micro",
+      "region": "us-east-1",
+      "tagsAll": "map[]",
+      "username": "admin"
+    }
+  }
+}

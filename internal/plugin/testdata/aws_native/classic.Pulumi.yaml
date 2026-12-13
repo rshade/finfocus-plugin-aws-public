@@ -1,0 +1,36 @@
+name: awsclassic-probe
+runtime: yaml
+resources:
+  web:
+    type: aws:ec2/instance:Instance
+    properties:
+      instanceType: t3.micro
+      ami: ami-0abcdef1234567890
+      availabilityZone: us-east-1a
+      tags:
+        team: platform
+  data:
+    type: aws:ebs/volume:Volume
+    properties:
+      availabilityZone: us-east-1a
+      size: 100
+      type: gp3
+  db:
+    type: aws:rds/instance:Instance
+    properties:
+      instanceClass: db.t3.micro
+      engine: mysql
+      allocatedStorage: 20
+      username: admin
+      password: example-not-a-secret
+  role:
+    type: aws:iam/role:Role
+    properties:
+      assumeRolePolicy:
+        fn::toJSON:
+          Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: lambda.amazonaws.com
+              Action: sts:AssumeRole
