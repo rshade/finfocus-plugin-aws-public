@@ -28,15 +28,18 @@ func (c *evalContext) evalCondition(name string) condResult {
 		return condUnknown
 	}
 	c.condStack[name] = true
+	cuts := c.depthCuts
 	res := c.evalConditionNode(expr)
 	delete(c.condStack, name)
-	c.condCache[name] = res
+	if c.depthCuts == cuts {
+		c.condCache[name] = res
+	}
 	return res
 }
 
 func (c *evalContext) evalConditionNode(node *yaml.Node) condResult {
 	n := derefAlias(node)
-	if n == nil || c.depth >= MaxNestingDepth {
+	if n == nil || !c.enterNode() {
 		return condUnknown
 	}
 	c.depth++

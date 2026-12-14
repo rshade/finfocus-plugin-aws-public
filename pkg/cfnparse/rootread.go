@@ -105,9 +105,19 @@ func readOpenedRootFile(file *os.File, name string, remaining int64) ([]byte, er
 			DefaultMaxInputBytes,
 		)
 	}
-	content, err := io.ReadAll(io.LimitReader(file, info.Size()))
+	// Read to EOF rather than to the Stat size, so a file that grows while it
+	// is read is not silently truncated; one byte past the budget is enough to
+	// detect that it no longer fits.
+	content, err := io.ReadAll(io.LimitReader(file, remaining+1))
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "%s: %v", name, err)
+	}
+	if int64(len(content)) > remaining {
+		return nil, status.Errorf(
+			codes.ResourceExhausted,
+			"consumed input exceeds parse_max_input_bytes %d",
+			DefaultMaxInputBytes,
+		)
 	}
 	return content, nil
 }

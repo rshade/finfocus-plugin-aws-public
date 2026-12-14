@@ -11,6 +11,9 @@ import (
 	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
 )
 
+// TestEval_ParametersMappingsConditionsAndIntrinsics verifies that parameters,
+// mappings, conditions, and the supported intrinsics resolve to the values
+// CloudFormation would deploy, and that unresolvable conditions are warned.
 func TestEval_ParametersMappingsConditionsAndIntrinsics(t *testing.T) {
 	tmpl := `
 AWSTemplateFormatVersion: "2010-09-09"
@@ -124,6 +127,9 @@ Resources:
 	assert.Equal(t, cfnparse.WarningConditionUnresolved, warnCodes["CyclicCondVol"])
 }
 
+// TestEval_PreservesZeroFalseEmptyAndRejectsDynamicRefs verifies that zero,
+// false, and empty values are kept as given, while dynamic references and
+// imports are reported unknown instead of priced.
 func TestEval_PreservesZeroFalseEmptyAndRejectsDynamicRefs(t *testing.T) {
 	tmpl := `
 Resources:

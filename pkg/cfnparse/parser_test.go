@@ -39,6 +39,8 @@ func contentReq(path, body string, opts *structpb.Struct) *pbc.ParseRequest {
 	}
 }
 
+// TestParse_YAMLAndJSONSupportedResources verifies that the same supported
+// resources parse to the same descriptors from YAML and from JSON.
 func TestParse_YAMLAndJSONSupportedResources(t *testing.T) {
 	yamlTemplate := `
 AWSTemplateFormatVersion: "2010-09-09"
@@ -160,6 +162,8 @@ Resources:
 	assert.NotContains(t, fn.GetResource().GetAttributes().AsMap(), "Code")
 }
 
+// TestParse_SAMGlobalsAndSimpleTable verifies that SAM functions inherit
+// Globals and that a SAM simple table maps to a DynamoDB descriptor.
 func TestParse_SAMGlobalsAndSimpleTable(t *testing.T) {
 	sam := `
 AWSTemplateFormatVersion: "2010-09-09"
@@ -199,6 +203,8 @@ Resources:
 	assert.Equal(t, float64(12), byID["Orders"].GetResource().GetAttributes().AsMap()["readCapacity"])
 }
 
+// TestParse_RegionValidation verifies that AWS::Region is required only when a
+// template has regional resources, and that it must name a supported region.
 func TestParse_RegionValidation(t *testing.T) {
 	regionalOnly := `
 Resources:
@@ -245,6 +251,8 @@ Conditions:
 	}
 }
 
+// TestParse_MultiFileSourceIDs verifies that resources from several files get
+// file-qualified source IDs in a stable order.
 func TestParse_MultiFileSourceIDs(t *testing.T) {
 	req := &pbc.ParseRequest{
 		Format: cfnparse.FormatCFN,

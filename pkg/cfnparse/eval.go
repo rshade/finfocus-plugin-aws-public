@@ -125,22 +125,8 @@ func (c *evalContext) evalNode(node *yaml.Node) evalResult {
 	if n == nil {
 		return resolved(nil)
 	}
-	if c.budget.err != nil {
+	if !c.enterNode() {
 		return unknownResult()
-	}
-	if c.depth >= MaxNestingDepth {
-		c.depthCuts++
-		return unknownResult()
-	}
-	c.budget.steps++
-	if c.budget.steps > MaxEvalSteps {
-		return c.exceedLimit("intrinsic evaluation exceeds maximum %d steps", MaxEvalSteps)
-	}
-	if c.budget.steps%ctxCheckInterval == 0 {
-		if err := c.budget.ctx.Err(); err != nil {
-			c.budget.err = status.FromContextError(err).Err()
-			return unknownResult()
-		}
 	}
 	c.depth++
 	defer func() { c.depth-- }()
@@ -316,14 +302,40 @@ func (c *evalContext) evalLongIntrinsic(key string, val *yaml.Node) evalResult {
 	}
 }
 
-// exceedLimit records the first evaluation limit the request breaks and
+// exceedLimitf records the first evaluation limit the request breaks and
 // returns an unknown result, so evaluation stops early and the parser can
 // reject the request with InvalidArgument.
-func (c *evalContext) exceedLimit(format string, args ...any) evalResult {
+// enterNode charges one step of the request's evaluation budget before an
+// intrinsic or condition node is evaluated, and reports whether evaluation
+// may descend into it. It returns false once the budget is spent, the request
+// is cancelled, or the node lies past MaxNestingDepth; a depth cut is counted
+// in depthCuts so that results it shortened are not cached.
+func (c *evalContext) enterNode() bool {
+	if c.budget.err != nil {
+		return false
+	}
+	if c.depth >= MaxNestingDepth {
+		c.depthCuts++
+		return false
+	}
+	c.budget.steps++
+	if c.budget.steps > MaxEvalSteps {
+		c.exceedLimitf("intrinsic evaluation exceeds maximum %d steps", MaxEvalSteps)
+		return false
+	}
+	if c.budget.steps%ctxCheckInterval == 0 {
+		if err := c.budget.ctx.Err(); err != nil {
+			c.budget.err = status.FromContextError(err).Err()
+			return false
+		}
+	}
+	return true
+}
+
+func (c *evalContext) exceedLimitf(format string, args ...any) {
 	if c.budget.err == nil {
 		c.budget.err = status.Errorf(codes.InvalidArgument, "%s: %s", c.filePath, fmt.Sprintf(format, args...))
 	}
-	return unknownResult()
 }
 
 // chargeBytes counts n bytes of evaluated output against MaxEvalBytes before
@@ -333,7 +345,7 @@ func (c *evalContext) chargeBytes(n int) bool {
 	if c.budget.bytes <= MaxEvalBytes {
 		return true
 	}
-	c.exceedLimit("intrinsic evaluation output exceeds maximum %d bytes", MaxEvalBytes)
+	c.exceedLimitf("intrinsic evaluation output exceeds maximum %d bytes", MaxEvalBytes)
 	return false
 }
 
@@ -806,6 +818,21 @@ func (c *evalContext) selectBlock(node *yaml.Node) (*yaml.Node, evalKind) {
 // separately. It reports evalNoValue when the property is absent or
 // AWS::NoValue, and evalUnknown when another intrinsic produces it.
 func (c *evalContext) selectLiteral(node *yaml.Node) (*yaml.Node, evalKind) {
+	n, kind := c.selectBranch(node)
+	if kind != evalResolved || !isIntrinsicNode(n) {
+		return n, kind
+	}
+	if c.evalNode(n).kind == evalNoValue {
+		return nil, evalNoValue
+	}
+	return nil, evalUnknown
+}
+
+// selectBranch follows Fn::If to the node a property resolves to without
+// evaluating it, so a Ref chosen by a condition can still be followed to its
+// resource. It reports evalNoValue when the property is absent or
+// AWS::NoValue, and evalUnknown when a condition cannot be resolved.
+func (c *evalContext) selectBranch(node *yaml.Node) (*yaml.Node, evalKind) {
 	n := derefAlias(node)
 	for range MaxNestingDepth {
 		if n == nil {
@@ -813,13 +840,10 @@ func (c *evalContext) selectLiteral(node *yaml.Node) (*yaml.Node, evalKind) {
 		}
 		args := ifArgs(n)
 		if args == nil {
-			if !isIntrinsicNode(n) {
-				return n, evalResolved
-			}
-			if c.evalNode(n).kind == evalNoValue {
+			if extractRefTarget(n) == pseudoNoValue {
 				return nil, evalNoValue
 			}
-			return nil, evalUnknown
+			return n, evalResolved
 		}
 		condNode := derefAlias(args[0])
 		if condNode == nil || condNode.Kind != yaml.ScalarNode {

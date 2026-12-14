@@ -59,6 +59,8 @@ Resources:
 	return contentReq, pathReq
 }
 
+// TestCostParse_PluginConformance runs the finfocus-spec CostParse conformance
+// suite against the region plugin, in content and path input modes.
 func TestCostParse_PluginConformance(t *testing.T) {
 	p := NewAWSPublicPlugin("us-east-1", "test", newMockPricingClient("us-east-1", currencyUSD), zerolog.Nop())
 	contentReq, pathReq := newTestConformanceCFNRequests(t)
@@ -71,6 +73,9 @@ func TestCostParse_PluginConformance(t *testing.T) {
 	})
 }
 
+// TestCostParse_PluginGetPluginInfoAdvertisesCapability verifies that the region
+// plugin advertises the CostParse capability with the cfn format, both input
+// modes, and the parser's input size limit.
 func TestCostParse_PluginGetPluginInfoAdvertisesCapability(t *testing.T) {
 	p := NewAWSPublicPlugin("us-east-1", "test", newMockPricingClient("us-east-1", currencyUSD), zerolog.Nop())
 	resp, err := p.GetPluginInfo(context.Background(), &pbc.GetPluginInfoRequest{})

@@ -10,6 +10,9 @@ import (
 	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
 )
 
+// TestCrossRef_SameTemplateResolutionAndFileIsolation verifies that launch
+// templates, launch configurations, and task definitions resolve for resources
+// in the same template, and that a reference never resolves across files.
 func TestCrossRef_SameTemplateResolutionAndFileIsolation(t *testing.T) {
 	stackA := `
 Parameters:
@@ -116,6 +119,7 @@ Resources:
 	ng := byID["a.yaml:EKSNodes"].GetResource().GetAttributes().AsMap()
 	assert.Equal(t, "m5.large", ng["instanceType"])
 
+	require.Contains(t, byID, "b.yaml:IsolatedASG")
 	isolated := byID["b.yaml:IsolatedASG"].GetResource().GetAttributes().AsMap()
 	assert.NotContains(t, isolated, "ref.launchTemplate.sku")
 }

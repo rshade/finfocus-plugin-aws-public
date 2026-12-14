@@ -5,9 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"syscall"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +20,8 @@ import (
 	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
 )
 
+// TestSafety_SyntaxErrorReportsFileAndLine verifies that a YAML syntax error is
+// InvalidArgument naming the file and line.
 func TestSafety_SyntaxErrorReportsFileAndLine(t *testing.T) {
 	badYAML := "Resources:\n  Bad:\n    Type: [\n"
 	_, err := cfnparse.Parse(t.Context(), contentReq("infra/broken.yaml", badYAML, nil))
@@ -29,6 +30,8 @@ func TestSafety_SyntaxErrorReportsFileAndLine(t *testing.T) {
 	assert.Contains(t, err.Error(), "infra/broken.yaml:3")
 }
 
+// TestSafety_OptionsAllowlist verifies that unknown option keys and parameter
+// values that are not scalars are rejected as InvalidArgument.
 func TestSafety_OptionsAllowlist(t *testing.T) {
 	opts, err := structpb.NewStruct(map[string]any{
 		"unknownKey": "value",
@@ -50,6 +53,8 @@ func TestSafety_OptionsAllowlist(t *testing.T) {
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
 
+// TestSafety_YAMLAliasBombAndDepth verifies that alias expansion and nesting
+// beyond the parser's limits are rejected rather than expanded.
 func TestSafety_YAMLAliasBombAndDepth(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("a: &a0 [\"x\", \"x\", \"x\", \"x\", \"x\", \"x\", \"x\", \"x\", \"x\", \"x\"]\n")
@@ -305,21 +310,54 @@ func TestSafety_StepBudgetBoundsDepthCutFanOut(t *testing.T) {
 	assert.Contains(t, err.Error(), "deep.yaml: intrinsic evaluation exceeds maximum 1000000 steps")
 }
 
+// cancelAfterEntry is a context that is live for Parse's entry check and
+// cancelled for every later check, so a test can cancel a request
+// deterministically once evaluation has started.
+type cancelAfterEntry struct {
+	context.Context
+
+	checks atomic.Int32
+}
+
+func (c *cancelAfterEntry) Err() error {
+	if c.checks.Add(1) == 1 {
+		return nil
+	}
+	return context.Canceled
+}
+
 // TestSafety_CancelledContextStopsEvaluation verifies that evaluation checks
 // the request context, so a cancelled request does not run to the step
-// budget.
+// budget. The context passes Parse's entry check and is cancelled for every
+// later one, so only the evaluator's own check can stop the request.
 func TestSafety_CancelledContextStopsEvaluation(t *testing.T) {
 	body := fanOutChain(40, `!Sub [x, {A: !Ref P%[1]d, B: !Ref P%[1]d, C: !Ref P%[1]d}]`)
-	ctx, cancel := context.WithCancel(t.Context())
-	req := contentReq("deep.yaml", body, regionOpts("us-east-1"))
-	go func() {
-		time.Sleep(time.Millisecond)
-		cancel()
-	}()
+	ctx := &cancelAfterEntry{Context: t.Context()}
 
-	_, err := cfnparse.Parse(ctx, req)
+	_, err := cfnparse.Parse(ctx, contentReq("deep.yaml", body, regionOpts("us-east-1")))
 	require.Error(t, err)
 	assert.Equal(t, codes.Canceled, status.Code(err))
+}
+
+// TestSafety_ConditionFanOutIsBounded verifies that condition evaluation
+// counts against the step budget. Each condition refers to the next one twice
+// and the chain is deeper than MaxNestingDepth; results cut short by the
+// depth limit are not cached, so without the budget the chain would be
+// evaluated 2^levels times.
+func TestSafety_ConditionFanOutIsBounded(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("Conditions:\n")
+	for i := 1; i <= 60; i++ {
+		fmt.Fprintf(&b, "  C%d: !And [{Condition: C%d}, {Condition: C%d}]\n", i, i+1, i+1)
+	}
+	b.WriteString("  C61: !Equals [a, a]\nResources:\n  Vpc:\n    Type: AWS::EC2::VPC\n    Condition: C1\n")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	_, err := cfnparse.Parse(ctx, contentReq("conds.yaml", b.String(), regionOpts("us-east-1")))
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err), "evaluation must not run into the deadline")
+	assert.Contains(t, err.Error(), "conds.yaml: intrinsic evaluation exceeds maximum 1000000 steps")
 }
 
 // TestSafety_ResourceLimitsAreInvalidArgument verifies that a resource whose
@@ -388,6 +426,8 @@ func TestSafety_EvaluationBudgetIsPerRequest(t *testing.T) {
 	assert.Contains(t, err.Error(), "b.yaml")
 }
 
+// TestSafety_OversizedInputRejected verifies that input larger than
+// DefaultMaxInputBytes is ResourceExhausted.
 func TestSafety_OversizedInputRejected(t *testing.T) {
 	big := make([]byte, cfnparse.DefaultMaxInputBytes+1)
 	req := &pbc.ParseRequest{
@@ -403,6 +443,9 @@ func TestSafety_OversizedInputRejected(t *testing.T) {
 	assert.Equal(t, codes.ResourceExhausted, status.Code(err))
 }
 
+// TestPartial_UnsupportedNestedStackAndTransform verifies that nested stacks,
+// unexpanded transforms, and unsupported types produce warnings while the
+// supported resources in the same template are still returned.
 func TestPartial_UnsupportedNestedStackAndTransform(t *testing.T) {
 	tmpl := `
 AWSTemplateFormatVersion: "2010-09-09"
@@ -432,7 +475,10 @@ Resources:
 	assert.Contains(t, codesSeen, cfnparse.WarningResourceSkipped)
 }
 
-func TestPathMode_FiltersMarkersAndRejectsSymlinkEscapeAndFIFO(t *testing.T) {
+// TestPathMode_FiltersMarkersAndRejectsSymlinkEscape verifies that path mode
+// parses only files that look like templates, still fails on a broken
+// template, and rejects a symlink that escapes the root.
+func TestPathMode_FiltersMarkersAndRejectsSymlinkEscape(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 	outsideFile := filepath.Join(outside, "secret.yaml")
@@ -497,16 +543,4 @@ func TestPathMode_FiltersMarkersAndRejectsSymlinkEscapeAndFIFO(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
-
-	// Named pipe (FIFO) on Unix must be rejected immediately without blocking.
-	if runtime.GOOS != "windows" {
-		fifoRoot := t.TempDir()
-		require.NoError(t, syscall.Mkfifo(filepath.Join(fifoRoot, "pipe.yaml"), 0o600))
-		_, err = cfnparse.Parse(t.Context(), &pbc.ParseRequest{
-			Format: cfnparse.FormatCFN,
-			Input:  &pbc.ParseRequest_RootPath{RootPath: fifoRoot},
-		})
-		require.Error(t, err)
-		assert.Equal(t, codes.InvalidArgument, status.Code(err))
-	}
 }

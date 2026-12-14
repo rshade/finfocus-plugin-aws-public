@@ -19,6 +19,9 @@ import (
 	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
 )
 
+// TestCostParse_RouterConformanceAndLocalExecution verifies that the router
+// parses templates in process, with no region binary available, and passes the
+// CostParse conformance suite.
 func TestCostParse_RouterConformanceAndLocalExecution(t *testing.T) {
 	// Empty binaryDir + offline=true proves Parse executes in-process without launching a child binary.
 	r := NewPlugin("1.0.0", zerolog.Nop(), t.TempDir(), true, nil)
@@ -69,6 +72,9 @@ Resources:
 	})
 }
 
+// TestCostParse_RouterGetPluginInfoAdvertisesCapability verifies that the router
+// advertises the CostParse capability with the cfn format, both input modes,
+// and the parser's input size limit.
 func TestCostParse_RouterGetPluginInfoAdvertisesCapability(t *testing.T) {
 	r := NewPlugin("1.0.0", zerolog.Nop(), t.TempDir(), true, nil)
 	resp, err := r.GetPluginInfo(context.Background(), &pbc.GetPluginInfoRequest{})

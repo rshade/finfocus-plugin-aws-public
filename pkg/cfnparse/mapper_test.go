@@ -1,7 +1,9 @@
 package cfnparse_test
 
 import (
+	"fmt"
 	"maps"
+	"strings"
 	"testing"
 
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
@@ -338,6 +340,7 @@ Resources:
 	for _, id := range []string{"EbsIf", "ListIf", "EntryIf"} {
 		assert.Empty(t, res[id].GetUnknownProperties(), id)
 	}
+	require.Contains(t, res, "RootNoEbs")
 	assert.Nil(t, root("RootNoEbs"), "a root without an Ebs block is not priced from a data disk")
 	assert.Empty(t, res["RootNoEbs"].GetUnknownProperties())
 	assert.Equal(t, map[string]any{"volumeSize": int64(40), "volumeType": "gp3"}, root("SecondRoot"))
@@ -377,4 +380,129 @@ Resources:
 	assert.Equal(t, "PAY_PER_REQUEST", attrsOf(res["NoValue"].GetResource())["billingMode"])
 	assert.Empty(t, res["Unknown"].GetResource().GetSku())
 	assert.Equal(t, []string{"billingMode", "readCapacity", "writeCapacity"}, res["Unknown"].GetUnknownProperties())
+}
+
+// TestMapper_ReferencesFollowFnIf verifies that a launch template or task
+// definition chosen by Fn::If is followed to the referenced resource, that an
+// unresolved choice is reported unknown, and that AWS::NoValue counts as an
+// absent property.
+func TestMapper_ReferencesFollowFnIf(t *testing.T) {
+	res := parseByID(t, `
+Parameters:
+  Env:
+    Type: String
+Conditions:
+  UseA: !Equals [a, a]
+  Unresolved: !Equals [!Ref Env, prod]
+Resources:
+  AppLT:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        InstanceType: m5.large
+  TaskA:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Cpu: "1024"
+      Memory: "2048"
+  TaskB:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Cpu: "256"
+      Memory: "512"
+  IfBlockASG:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      MinSize: 1
+      LaunchTemplate: !If [UseA, {LaunchTemplateId: !Ref AppLT, Version: "1"}, !Ref AWS::NoValue]
+  IfIdASG:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      MinSize: 1
+      LaunchTemplate:
+        LaunchTemplateId: !If [UseA, !Ref AppLT, lt-0123456789abcdef0]
+        Version: "1"
+  UnknownBlockASG:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      MinSize: 1
+      LaunchTemplate: !If [Unresolved, {LaunchTemplateId: !Ref AppLT, Version: "1"}, !Ref AWS::NoValue]
+  IfSvc:
+    Type: AWS::ECS::Service
+    Properties:
+      LaunchType: FARGATE
+      TaskDefinition: !If [UseA, !Ref TaskA, !Ref TaskB]
+  UnknownSvc:
+    Type: AWS::ECS::Service
+    Properties:
+      LaunchType: FARGATE
+      TaskDefinition: !If [Unresolved, !Ref TaskA, !Ref TaskB]
+  NoValueTypes:
+    Type: AWS::EKS::Nodegroup
+    Properties:
+      InstanceTypes: !If [UseA, !Ref AWS::NoValue, [c5.large]]
+      LaunchTemplate:
+        Id: !Ref AppLT
+  ExternalLT:
+    Type: AWS::EKS::Nodegroup
+    Properties:
+      LaunchTemplate:
+        Id: lt-0123456789abcdef0
+        Version: "3"
+  Replicas:
+    Type: AWS::ElastiCache::ReplicationGroup
+    Properties:
+      CacheNodeType: cache.r6g.large
+      Engine: redis
+      NumNodeGroups: 2
+      ReplicasPerNodeGroup: !If [Unresolved, 1, 2]
+  ReplicasNoValue:
+    Type: AWS::ElastiCache::ReplicationGroup
+    Properties:
+      CacheNodeType: cache.r6g.large
+      Engine: redis
+      NumNodeGroups: 2
+      ReplicasPerNodeGroup: !If [UseA, !Ref AWS::NoValue, 2]
+`, nil)
+
+	for _, id := range []string{"IfBlockASG", "IfIdASG", "UnknownBlockASG", "IfSvc", "NoValueTypes", "ExternalLT", "ReplicasNoValue"} {
+		require.Contains(t, res, id)
+	}
+	assert.Equal(t, "m5.large", attrsOf(res["IfBlockASG"].GetResource())["ref.launchTemplate.sku"])
+	assert.Equal(t, "m5.large", attrsOf(res["IfIdASG"].GetResource())["ref.launchTemplate.sku"])
+	assert.Equal(t, []string{"ref.launchTemplate.sku"}, res["UnknownBlockASG"].GetUnknownProperties())
+
+	svc := attrsOf(res["IfSvc"].GetResource())
+	assert.Equal(t, "1024", svc["cpu"])
+	assert.Equal(t, "2048", svc["memory"])
+	assert.Equal(t, []string{"cpu", "memory"}, res["UnknownSvc"].GetUnknownProperties())
+
+	assert.Equal(t, "m5.large", attrsOf(res["NoValueTypes"].GetResource())["instanceType"])
+	assert.NotContains(t, attrsOf(res["NoValueTypes"].GetResource()), "instanceTypes")
+
+	external := attrsOf(res["ExternalLT"].GetResource())
+	assert.Equal(t, map[string]any{"id": "lt-0123456789abcdef0", "version": "3"}, external["launchTemplate"],
+		"a launch template the parser cannot read still tells the estimator one exists")
+
+	assert.Equal(t, []string{"numCacheNodes"}, res["Replicas"].GetUnknownProperties())
+	assert.EqualValues(t, 2, attrsOf(res["ReplicasNoValue"].GetResource())["numCacheNodes"],
+		"an omitted ReplicasPerNodeGroup means one primary per node group")
+}
+
+// TestMapper_DepthCutConditionsAreNotCached verifies that a condition cut
+// short by the nesting limit while evaluating a deep chain is evaluated again
+// when a resource uses it directly, so a false condition still skips that
+// resource.
+func TestMapper_DepthCutConditionsAreNotCached(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("Conditions:\n")
+	for i := 1; i <= 32; i++ {
+		fmt.Fprintf(&b, "  C%d: !Not [{Condition: C%d}]\n", i, i+1)
+	}
+	b.WriteString("  C33: !Equals [a, b]\nResources:\n")
+	b.WriteString("  AChain:\n    Type: AWS::EC2::VPC\n    Condition: C1\n")
+	b.WriteString("  ZLeaf:\n    Type: AWS::EC2::VPC\n    Condition: C33\n")
+
+	res := parseByID(t, b.String(), nil)
+	assert.NotContains(t, res, "ZLeaf", "C33 is false, so ZLeaf is skipped")
 }

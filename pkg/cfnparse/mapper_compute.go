@@ -176,10 +176,10 @@ func translateEKSNodegroup(props *yaml.Node, b *attrBuilder, crossRef *crossRefI
 	if props == nil {
 		return
 	}
-	hasInstanceTypes := findMappingValue(props, "InstanceTypes") != nil
-	if hasInstanceTypes {
-		b.setStringListFromNode(props, "InstanceTypes", "instanceTypes")
-	}
+	b.setStringListFromNode(props, "InstanceTypes", "instanceTypes")
+	_, typesSet := b.attrs["instanceTypes"]
+	_, typesUnknown := b.unknowns["instanceTypes"]
+	hasInstanceTypes := typesSet || typesUnknown
 	b.setBlockFromNode(props, "ScalingConfig", []string{"scalingConfig"}, func(scNode *yaml.Node) {
 		sc := make(map[string]any)
 		b.setNestedFromNode(scNode, sc, "DesiredSize", "desiredSize", "scalingConfig.desiredSize")
@@ -197,15 +197,30 @@ func translateEKSNodegroup(props *yaml.Node, b *attrBuilder, crossRef *crossRefI
 
 // setNodegroupLaunchTemplateType reads a node group's instance type from the
 // same-template launch template it names, or reports it unknown when that
-// template's instance type cannot be resolved.
+// template's instance type cannot be resolved. A launch template defined
+// outside the template is passed on as launchTemplate, so the estimator knows
+// the instance type lives there instead of assuming its default.
 func setNodegroupLaunchTemplateType(props *yaml.Node, b *attrBuilder, crossRef *crossRefIndex) {
-	ltNode := findMappingValue(props, "LaunchTemplate")
-	if ltNode == nil || ltNode.Kind != yaml.MappingNode {
+	ltNode, kind := b.ctx.selectBlock(findMappingValue(props, "LaunchTemplate"))
+	if kind == evalUnknown {
+		b.addUnknown("instanceType")
+	}
+	if kind != evalResolved {
 		return
 	}
-	spec, ok := crossRef.LaunchTemplate[firstRefTarget(ltNode, "Id", "Name")]
+	target, unknown := firstRefTarget(ltNode, b.ctx, "Id", "Name")
+	if unknown {
+		b.addUnknown("instanceType")
+		return
+	}
+	spec, ok := crossRef.LaunchTemplate[target]
 	switch {
 	case !ok:
+		external := make(map[string]any)
+		b.setNestedFromNode(ltNode, external, "Id", "id", "launchTemplate.id")
+		b.setNestedFromNode(ltNode, external, "Name", "name", "launchTemplate.name")
+		b.setNestedFromNode(ltNode, external, "Version", "version", "launchTemplate.version")
+		b.attrs["launchTemplate"] = external
 	case spec.InstanceType != "":
 		b.attrs["instanceType"] = spec.InstanceType
 	case spec.Unknown:
@@ -225,7 +240,11 @@ func translateASG(props *yaml.Node, b *attrBuilder, crossRef *crossRefIndex) {
 	if crossRef == nil {
 		return
 	}
-	ltTarget := findASGLaunchTemplateTarget(props)
+	ltTarget, ltUnknown := findASGLaunchTemplateTarget(props, b.ctx)
+	if ltUnknown {
+		b.addUnknown("ref.launchTemplate.sku")
+		return
+	}
 	if ltTarget != "" {
 		if spec, ok := crossRef.LaunchTemplate[ltTarget]; ok && spec.InstanceType != "" {
 			b.attrs["ref.launchTemplate.type"] = launchTemplatePulumiType
@@ -247,32 +266,51 @@ func translateASG(props *yaml.Node, b *attrBuilder, crossRef *crossRefIndex) {
 	}
 }
 
-func findASGLaunchTemplateTarget(props *yaml.Node) string {
-	if ltNode := findMappingValue(props, "LaunchTemplate"); ltNode != nil && ltNode.Kind == yaml.MappingNode {
-		if t := firstRefTarget(ltNode, "LaunchTemplateId", "LaunchTemplateName"); t != "" {
-			return t
+// findASGLaunchTemplateTarget returns the logical ID of the launch template an
+// Auto Scaling group references, directly or through its mixed instances
+// policy, following Fn::If at each level. It reports unknown when a condition
+// on that path cannot be resolved.
+func findASGLaunchTemplateTarget(props *yaml.Node, ctx *evalContext) (string, bool) {
+	ltNode, kind := ctx.selectBlock(findMappingValue(props, "LaunchTemplate"))
+	if kind == evalUnknown {
+		return "", true
+	}
+	if kind == evalResolved {
+		if t, unknown := firstRefTarget(ltNode, ctx, "LaunchTemplateId", "LaunchTemplateName"); t != "" || unknown {
+			return t, unknown
 		}
 	}
-	if mipNode := findMappingValue(props, "MixedInstancesPolicy"); mipNode != nil && mipNode.Kind == yaml.MappingNode {
-		if ltNode := findMappingValue(mipNode, "LaunchTemplate"); ltNode != nil && ltNode.Kind == yaml.MappingNode {
-			if specNode := findMappingValue(ltNode, "LaunchTemplateSpecification"); specNode != nil &&
-				specNode.Kind == yaml.MappingNode {
-				return firstRefTarget(specNode, "LaunchTemplateId", "LaunchTemplateName")
-			}
+	node := findMappingValue(props, "MixedInstancesPolicy")
+	for _, key := range []string{"LaunchTemplate", "LaunchTemplateSpecification"} {
+		block, blockKind := ctx.selectBlock(node)
+		if blockKind != evalResolved {
+			return "", blockKind == evalUnknown
 		}
+		node = findMappingValue(block, key)
 	}
-	return ""
+	specNode, kind := ctx.selectBlock(node)
+	if kind != evalResolved {
+		return "", kind == evalUnknown
+	}
+	return firstRefTarget(specNode, ctx, "LaunchTemplateId", "LaunchTemplateName")
 }
 
-func firstRefTarget(mapping *yaml.Node, keys ...string) string {
+// firstRefTarget returns the logical ID referenced by the first of keys
+// present in mapping, following Fn::If to the chosen Ref. It reports unknown
+// when a condition on that path cannot be resolved.
+func firstRefTarget(mapping *yaml.Node, ctx *evalContext, keys ...string) (string, bool) {
 	for _, key := range keys {
-		if valNode := findMappingValue(mapping, key); valNode != nil {
+		valNode, kind := ctx.selectBranch(findMappingValue(mapping, key))
+		if kind == evalUnknown {
+			return "", true
+		}
+		if kind == evalResolved {
 			if target := extractRefTarget(valNode); target != "" {
-				return target
+				return target, false
 			}
 		}
 	}
-	return ""
+	return "", false
 }
 
 func translateECSService(props *yaml.Node, b *attrBuilder, crossRef *crossRefIndex) {
@@ -286,8 +324,13 @@ func translateECSService(props *yaml.Node, b *attrBuilder, crossRef *crossRefInd
 	if crossRef == nil {
 		return
 	}
-	tdNode := findMappingValue(props, "TaskDefinition")
-	if tdNode == nil {
+	tdNode, kind := b.ctx.selectBranch(findMappingValue(props, "TaskDefinition"))
+	if kind == evalUnknown {
+		b.addUnknown("cpu")
+		b.addUnknown("memory")
+		return
+	}
+	if kind != evalResolved {
 		return
 	}
 	tdTarget := extractRefTarget(tdNode)

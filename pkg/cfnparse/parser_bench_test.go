@@ -46,6 +46,8 @@ func buildBenchTemplate(resourceCount int) string {
 	return sb.String()
 }
 
+// BenchmarkParse50Resources measures parsing one template of 50 mixed resources
+// and fails if any resource is missing from the response.
 func BenchmarkParse50Resources(b *testing.B) {
 	const benchResourceCount = 50
 	tmpl := buildBenchTemplate(benchResourceCount)

@@ -402,12 +402,14 @@ func applyReplicationGroupReplicas(props *yaml.Node, nodeGroups int64, b *attrBu
 		return
 	}
 	repRes := b.ctx.evalNode(repNode)
-	if repRes.kind == evalUnknown {
+	switch repRes.kind {
+	case evalUnknown:
 		b.addUnknown("numCacheNodes")
 		return
-	}
-	if repRes.kind != evalResolved {
+	case evalNoValue:
+		b.attrs["numCacheNodes"] = nodeGroups
 		return
+	case evalResolved:
 	}
 	if rep, repOK := valueToInt64(repRes.value); repOK {
 		b.attrs["numCacheNodes"] = nodeGroups * (1 + rep)
