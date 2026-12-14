@@ -338,7 +338,7 @@ func (p *AWSPublicPlugin) GetProjectedCost( //nolint:funlen
 
 // estimateEC2 calculates the projected monthly cost for an EC2 instance.
 // traceID is passed from the parent handler to ensure consistent trace correlation.
-func (p *AWSPublicPlugin) estimateEC2( //nolint:funlen
+func (p *AWSPublicPlugin) estimateEC2(
 	traceID string,
 	resource *pbc.ResourceDescriptor,
 	req *pbc.GetProjectedCostRequest,
@@ -375,45 +375,18 @@ func (p *AWSPublicPlugin) estimateEC2( //nolint:funlen
 	costPerMonth := computeCost
 	billingDetail := fmt.Sprintf("On-demand %s, %s tenancy, 730 hrs/month", ec2Attrs.OS, ec2Attrs.Tenancy)
 
-	// Root EBS volume cost. A nested rootBlockDevice attribute wins over the
-	// tag map. pricingTags only overlays scalars, so the struct is read here.
-	rootLogger := *p.traceLogger(traceID, "GetProjectedCost")
-	rootVol := ExtractRootVolumeFromStruct(resource.GetAttributes(), rootLogger)
-	if !rootVol.Present {
-		rootVol = ExtractRootVolumeFromTags(pricingTags(resource), rootLogger)
-	}
-	var rootVolumeCost float64
-	if rootVol.Present {
-		if ebsRate, ebsFound := p.pricing.EBSPricePerGBMonth(rootVol.VolumeType); ebsFound {
-			rootVolumeCost = ebsRate * float64(rootVol.SizeGB)
-			costPerMonth += rootVolumeCost
-			billingDetail += fmt.Sprintf(
-				" + %dGB %s root volume ($%.2f/mo)",
-				rootVol.SizeGB, rootVol.VolumeType, rootVolumeCost,
-			)
-
-			p.traceLogger(traceID, "GetProjectedCost").Debug().
-				Str("volume_type", rootVol.VolumeType).
-				Int("size_gb", rootVol.SizeGB).
-				Float64("root_volume_cost", rootVolumeCost).
-				Msg("Root EBS volume cost included in EC2 estimate")
-		} else {
-			p.traceLogger(traceID, "GetProjectedCost").Warn().
-				Str("volume_type", rootVol.VolumeType).
-				Msg("Root EBS volume type not found in pricing data, skipping root volume cost")
-		}
-	}
+	// EBS volumes billed with the instance: the root volume and, for
+	// aws-native, every EBS entry of blockDeviceMappings. Nested attributes win
+	// over tags, since pricingTags only overlays scalars.
+	volumeLogger := *p.traceLogger(traceID, "GetProjectedCost")
+	volumes := instanceVolumes(resource.GetAttributes(), pricingTags(resource), volumeLogger)
+	volumeCost, volumeDetail := p.priceInstanceVolumes(traceID, "GetProjectedCost", volumes)
+	costPerMonth += volumeCost
+	billingDetail += volumeDetail
 
 	// Track defaults for metadata enrichment
 	var dt DefaultsTracker
-	if rootVol.Present {
-		if rootVol.TypeDefaulted {
-			dt.Add("root_volume_type", defaultRootVolumeType, KindConfig)
-		}
-		if rootVol.SizeDefaulted {
-			dt.Add("root_volume_size", defaultRootVolumeSizeGBStr, KindConfig)
-		}
-	}
+	trackVolumeDefaults(&dt, volumes)
 
 	// FR-022, FR-023, FR-024: Return response with all required fields
 	resp := &pbc.GetProjectedCostResponse{
@@ -434,22 +407,22 @@ func (p *AWSPublicPlugin) estimateEC2( //nolint:funlen
 		instanceType, resource.GetRegion(), utilization, carbon.HoursPerMonth,
 	)
 
-	// Add root volume EBS carbon if applicable
-	var rootCarbonGrams float64
-	if rootVol.Present {
-		rootCarbon, rootCarbonOK := p.ebsEstimator.EstimateCarbonGrams(carbon.EBSVolumeConfig{
-			VolumeType: rootVol.VolumeType,
-			SizeGB:     float64(rootVol.SizeGB),
+	// Add the EBS carbon of every volume billed with the instance
+	var volumeCarbonGrams float64
+	for _, volume := range volumes {
+		volumeCarbon, volumeCarbonOK := p.ebsEstimator.EstimateCarbonGrams(carbon.EBSVolumeConfig{
+			VolumeType: volume.VolumeType,
+			SizeGB:     float64(volume.SizeGB),
 			Region:     resource.GetRegion(),
 			Hours:      carbon.HoursPerMonth,
 		})
-		if rootCarbonOK {
-			rootCarbonGrams = rootCarbon
+		if volumeCarbonOK {
+			volumeCarbonGrams += volumeCarbon
 		}
 	}
 
-	totalCarbonGrams := carbonGrams + rootCarbonGrams
-	if carbonOK || rootCarbonGrams > 0 {
+	totalCarbonGrams := carbonGrams + volumeCarbonGrams
+	if carbonOK || volumeCarbonGrams > 0 {
 		resp.ImpactMetrics = []*pbc.ImpactMetric{
 			{
 				Kind:  pbc.MetricKind_METRIC_KIND_CARBON_FOOTPRINT,
@@ -463,7 +436,7 @@ func (p *AWSPublicPlugin) estimateEC2( //nolint:funlen
 			Str("aws_region", resource.GetRegion()).
 			Float64("utilization", utilization).
 			Float64("compute_carbon_grams", carbonGrams).
-			Float64("root_ebs_carbon_grams", rootCarbonGrams).
+			Float64("ebs_carbon_grams", volumeCarbonGrams).
 			Float64("total_carbon_grams", totalCarbonGrams).
 			Msg("Carbon estimation successful")
 	} else {

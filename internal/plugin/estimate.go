@@ -252,13 +252,10 @@ func (p *AWSPublicPlugin) estimateEC2FromAttrs(traceID, resourceName string, in 
 
 	costMonthly := hourlyRate * carbon.HoursPerMonth
 
-	// Add root EBS volume cost when rootBlockDevice attribute is present
-	rootVol := ExtractRootVolumeFromStruct(in.attrs, *p.traceLogger(traceID, "EstimateCost"))
-	if rootVol.Present {
-		if ebsRate, ebsFound := p.pricing.EBSPricePerGBMonth(rootVol.VolumeType); ebsFound {
-			costMonthly += ebsRate * float64(rootVol.SizeGB)
-		}
-	}
+	// Add the EBS volumes billed with the instance (root and blockDeviceMappings)
+	volumes := instanceVolumes(in.attrs, nil, *p.traceLogger(traceID, "EstimateCost"))
+	volumeCost, _ := p.priceInstanceVolumes(traceID, "EstimateCost", volumes)
+	costMonthly += volumeCost
 
 	return costMonthly
 }

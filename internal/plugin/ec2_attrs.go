@@ -264,25 +264,7 @@ func ExtractRootVolumeFromTags(tags map[string]string, logger zerolog.Logger) Ro
 	if !hasSource {
 		return RootVolumeInfo{}
 	}
-
-	// Apply defaults for present-but-missing fields
-	var typeDefaulted, sizeDefaulted bool
-	if volumeType == "" {
-		volumeType = defaultRootVolumeType
-		typeDefaulted = true
-	}
-	if sizeGB <= 0 {
-		sizeGB = defaultRootVolumeSizeGB
-		sizeDefaulted = true
-	}
-
-	return RootVolumeInfo{
-		VolumeType:    volumeType,
-		SizeGB:        sizeGB,
-		Present:       true,
-		TypeDefaulted: typeDefaulted,
-		SizeDefaulted: sizeDefaulted,
-	}
+	return volumeWithDefaults(volumeType, sizeGB)
 }
 
 // ExtractRootVolumeFromStruct extracts root EBS volume configuration from a
@@ -310,12 +292,12 @@ func ExtractRootVolumeFromStruct(attrs *structpb.Struct, logger zerolog.Logger) 
 
 	switch v := rbdVal.GetKind().(type) {
 	case *structpb.Value_StructValue:
-		volumeType, sizeGB = extractRootVolumeFromStructValue(v.StructValue, logger)
+		volumeType, sizeGB = volumeFromStruct(v.StructValue, "rootBlockDevice", logger)
 	case *structpb.Value_ListValue:
 		// Take the first element if it's a list
 		if v.ListValue != nil && len(v.ListValue.GetValues()) > 0 {
 			if sv := v.ListValue.GetValues()[0].GetStructValue(); sv != nil {
-				volumeType, sizeGB = extractRootVolumeFromStructValue(sv, logger)
+				volumeType, sizeGB = volumeFromStruct(sv, "rootBlockDevice", logger)
 			}
 		}
 	case *structpb.Value_StringValue:
@@ -340,29 +322,27 @@ func ExtractRootVolumeFromStruct(attrs *structpb.Struct, logger zerolog.Logger) 
 	default:
 		return RootVolumeInfo{}
 	}
-
-	// Apply defaults
-	var typeDefaulted, sizeDefaulted bool
-	if volumeType == "" {
-		volumeType = defaultRootVolumeType
-		typeDefaulted = true
-	}
-	if sizeGB <= 0 {
-		sizeGB = defaultRootVolumeSizeGB
-		sizeDefaulted = true
-	}
-
-	return RootVolumeInfo{
-		VolumeType:    volumeType,
-		SizeGB:        sizeGB,
-		Present:       true,
-		TypeDefaulted: typeDefaulted,
-		SizeDefaulted: sizeDefaulted,
-	}
+	return volumeWithDefaults(volumeType, sizeGB)
 }
 
-// extractRootVolumeFromStructValue extracts volume type and size from a structpb.Struct.
-func extractRootVolumeFromStructValue(s *structpb.Struct, logger zerolog.Logger) (string, int) {
+// volumeWithDefaults returns a present volume, filling a missing type with gp2
+// and a missing size with 8 GB and recording which of the two was defaulted.
+func volumeWithDefaults(volumeType string, sizeGB int) RootVolumeInfo {
+	vol := RootVolumeInfo{VolumeType: volumeType, SizeGB: sizeGB, Present: true}
+	if vol.VolumeType == "" {
+		vol.VolumeType = defaultRootVolumeType
+		vol.TypeDefaulted = true
+	}
+	if vol.SizeGB <= 0 {
+		vol.SizeGB = defaultRootVolumeSizeGB
+		vol.SizeDefaulted = true
+	}
+	return vol
+}
+
+// volumeFromStruct reads volumeType and volumeSize from an EBS block. field
+// names the block in the warning logged for an invalid size.
+func volumeFromStruct(s *structpb.Struct, field string, logger zerolog.Logger) (string, int) {
 	if s == nil {
 		return "", 0
 	}
@@ -385,9 +365,9 @@ func extractRootVolumeFromStructValue(s *structpb.Struct, logger zerolog.Logger)
 				sizeGB = size
 			} else {
 				logger.Warn().
-					Str("field", "rootBlockDevice.volumeSize").
+					Str("field", field+".volumeSize").
 					Str("value", sv.StringValue).
-					Msg("invalid root volume size value")
+					Msg("invalid volume size value")
 			}
 		}
 	}

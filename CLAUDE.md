@@ -204,6 +204,14 @@ need no entry. Tokens that must stay refused go in
 `TestAWSNativeTokens_EveryRPCRefusesUnsupported` checks.
 `aws-native:lambda:WebFunction` is usage-based: supported, $0, and SKU-optional,
 and it never takes a Lambda function rate.
+An `aws-native` instance's disks come from `blockDeviceMappings`
+(`internal/plugin/ec2_block_devices.go`). Every entry with an `ebs` block is
+priced at its EBS GB-month rate, labeled by device name; none is guessed to be
+the root. Instance store and `noDevice` entries have no `ebs` block and add
+nothing. Attributes are read before the `blockDeviceMappings.<n>.*` tags; the
+plain `blockDeviceMappings` tag is a lossy string and is never parsed. Classic
+`rootBlockDevice` is priced the same way, and classic `ebsBlockDevices` is not
+priced.
 
 Do not log `attributes`. Tag logs go through `sanitizeTagsForLogging`.
 Production `GetTags()` calls stay in `inputs.go` and in those log lines.

@@ -54,3 +54,15 @@ resources:
     properties:
       name: /probe/heuristic/app
       retentionInDays: 14
+  instance:
+    type: aws:ec2/instance:Instance
+    properties:
+      ami: ami-0123456789abcdef0
+      instanceType: t3.micro
+      rootBlockDevice:
+        volumeSize: 100
+        volumeType: gp3
+      ebsBlockDevices:
+        - deviceName: /dev/sdf
+          volumeSize: 50
+          volumeType: gp2

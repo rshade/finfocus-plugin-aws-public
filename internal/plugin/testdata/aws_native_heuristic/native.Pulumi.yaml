@@ -54,3 +54,24 @@ resources:
     properties:
       logGroupName: /probe/heuristic/app
       retentionInDays: 14
+  instance:
+    type: aws-native:ec2:Instance
+    properties:
+      imageId: ami-0123456789abcdef0
+      instanceType: t3.micro
+      blockDeviceMappings:
+        - deviceName: /dev/xvda
+          ebs:
+            volumeSize: 100
+            volumeType: gp3
+        - deviceName: /dev/sdf
+          ebs:
+            volumeSize: 50
+            volumeType: gp2
+        - deviceName: /dev/sdg
+          ebs:
+            snapshotId: snap-0123456789abcdef0
+        - deviceName: /dev/sdb
+          virtualName: ephemeral0
+        - deviceName: /dev/sdc
+          noDevice: ""

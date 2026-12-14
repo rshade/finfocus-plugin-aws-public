@@ -35,6 +35,63 @@
       "domain": "vpc"
     }
   },
+  "aws-native:ec2:Instance": {
+    "attributes": {
+      "blockDeviceMappings": [
+        {
+          "deviceName": "/dev/xvda",
+          "ebs": {
+            "volumeSize": 100,
+            "volumeType": "gp3"
+          }
+        },
+        {
+          "deviceName": "/dev/sdf",
+          "ebs": {
+            "volumeSize": 50,
+            "volumeType": "gp2"
+          }
+        },
+        {
+          "deviceName": "/dev/sdg",
+          "ebs": {
+            "snapshotId": "snap-0123456789abcdef0"
+          }
+        },
+        {
+          "deviceName": "/dev/sdb",
+          "virtualName": "ephemeral0"
+        },
+        {
+          "deviceName": "/dev/sdc",
+          "noDevice": ""
+        }
+      ],
+      "imageId": "ami-0123456789abcdef0",
+      "instanceType": "t3.micro"
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws-native:ec2:Instance",
+    "sku": "t3.micro",
+    "tags": {
+      "blockDeviceMappings": "map[deviceName:/dev/xvda ebs:map[volumeSize:100 volumeType:gp3]],map[deviceName:/dev/sdf ebs:map[volumeSize:50 volumeType:gp2]],map[deviceName:/dev/sdg ebs:map[snapshotId:snap-0123456789abcdef0]],map[deviceName:/dev/sdb virtualName:ephemeral0],map[deviceName:/dev/sdc noDevice:]",
+      "blockDeviceMappings.0.deviceName": "/dev/xvda",
+      "blockDeviceMappings.0.ebs.volumeSize": "100",
+      "blockDeviceMappings.0.ebs.volumeType": "gp3",
+      "blockDeviceMappings.1.deviceName": "/dev/sdf",
+      "blockDeviceMappings.1.ebs.volumeSize": "50",
+      "blockDeviceMappings.1.ebs.volumeType": "gp2",
+      "blockDeviceMappings.2.deviceName": "/dev/sdg",
+      "blockDeviceMappings.2.ebs.snapshotId": "snap-0123456789abcdef0",
+      "blockDeviceMappings.3.deviceName": "/dev/sdb",
+      "blockDeviceMappings.3.virtualName": "ephemeral0",
+      "blockDeviceMappings.4.deviceName": "/dev/sdc",
+      "blockDeviceMappings.4.noDevice": "",
+      "imageId": "ami-0123456789abcdef0",
+      "instanceType": "t3.micro"
+    }
+  },
   "aws-native:ec2:NatGateway": {
     "attributes": {
       "allocationId": "eipalloc-0123456789abcdef0",
@@ -194,6 +251,49 @@
       "__defaults": "",
       "domain": "vpc",
       "region": "us-east-1",
+      "tagsAll": "map[]"
+    }
+  },
+  "aws:ec2/instance:Instance": {
+    "attributes": {
+      "ami": "ami-0123456789abcdef0",
+      "ebsBlockDevices": [
+        {
+          "deleteOnTermination": true,
+          "deviceName": "/dev/sdf",
+          "volumeSize": 50,
+          "volumeType": "gp2"
+        }
+      ],
+      "instanceType": "t3.micro",
+      "region": "us-east-1",
+      "rootBlockDevice": {
+        "deleteOnTermination": true,
+        "volumeSize": 100,
+        "volumeType": "gp3"
+      },
+      "sourceDestCheck": true,
+      "tagsAll": {}
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws:ec2/instance:Instance",
+    "sku": "t3.micro",
+    "tags": {
+      "__defaults": "sourceDestCheck",
+      "ami": "ami-0123456789abcdef0",
+      "ebsBlockDevices": "map[__defaults:[deleteOnTermination] deleteOnTermination:true deviceName:/dev/sdf volumeSize:50 volumeType:gp2]",
+      "ebsBlockDevices.0.deleteOnTermination": "true",
+      "ebsBlockDevices.0.deviceName": "/dev/sdf",
+      "ebsBlockDevices.0.volumeSize": "50",
+      "ebsBlockDevices.0.volumeType": "gp2",
+      "instanceType": "t3.micro",
+      "region": "us-east-1",
+      "rootBlockDevice": "map[__defaults:[deleteOnTermination] deleteOnTermination:true volumeSize:100 volumeType:gp3]",
+      "rootBlockDevice.deleteOnTermination": "true",
+      "rootBlockDevice.volumeSize": "100",
+      "rootBlockDevice.volumeType": "gp3",
+      "sourceDestCheck": "true",
       "tagsAll": "map[]"
     }
   },

@@ -16,6 +16,12 @@ skip settings (`skipCredentialsValidation`, `skipMetadataApiCheck`,
 `skipRequestingAccountId` for aws). Descriptors were dumped by core's
 `engine.ConvertToProto` and `engine.BuildAttributes` at core commit d000816.
 
+The instance pair prices disks. The native instance maps five devices: a 100
+GB gp3 and a 50 GB gp2 EBS volume, an EBS volume with neither size nor type,
+an instance store device and a `noDevice` entry. Its classic twin has the 100
+GB gp3 `rootBlockDevice` and the 50 GB disk as `ebsBlockDevices`, which classic
+does not price.
+
 `unsupported.txt` lists the aws-native tokens that must stay unsupported. Each
 one is refused by every cost RPC, which `TestAWSNativeTokens_EveryRPCRefusesUnsupported`
 checks. It is data, not code, so removing the strict classic path or an entry

@@ -64,7 +64,7 @@ public pricing data at build time and serves cost estimates via gRPC.
 - **DynamoDB**: On-demand and provisioned capacity modes with storage
 - **ELB Load Balancers**: ALB and NLB pricing with LCU/NLCU billing
 - **EFS File Systems**: Storage by class (Standard, IA, Archive, One Zone), provisioned and elastic throughput
-- **`aws-native` types**: a native type is priced like its `aws:` twin. `aws-native:ec2:Instance`, `aws-native:ec2:Volume`, `aws-native:rds:DbInstance`, `aws-native:ec2:NatGateway`, `aws-native:ec2:Eip`, `aws-native:s3:Bucket`, `aws-native:lambda:Function`, `aws-native:eks:Cluster`, `aws-native:logs:LogGroup` and `aws-native:cloudwatch:Alarm` are priced. The alarm is $0 with the classic "not supported" detail. Zero-cost `aws-native` types (VPC, subnet, security group, IAM and similar) are $0. `aws-native:lambda:WebFunction` is listed under stub support; every other `aws-native` type is unsupported
+- **`aws-native` types**: a native type is priced like its `aws:` twin. `aws-native:ec2:Instance`, `aws-native:ec2:Volume`, `aws-native:rds:DbInstance`, `aws-native:ec2:NatGateway`, `aws-native:ec2:Eip`, `aws-native:s3:Bucket`, `aws-native:lambda:Function`, `aws-native:eks:Cluster`, `aws-native:logs:LogGroup` and `aws-native:cloudwatch:Alarm` are priced. An `aws-native:ec2:Instance` is priced with every EBS disk in its `blockDeviceMappings`. The alarm is $0 with the classic "not supported" detail. Zero-cost `aws-native` types (VPC, subnet, security group, IAM and similar) are $0. `aws-native:lambda:WebFunction` is listed under stub support; every other `aws-native` type is unsupported
 
 **Stub Support (returns $0 with explanation):**
 
