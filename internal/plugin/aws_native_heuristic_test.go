@@ -219,3 +219,22 @@ func TestAWSNativeHeuristic_UnsupportedReasonMatchesClassicTwin(t *testing.T) {
 	require.Contains(t, classic, "EKS Capabilities")
 	assert.Equal(t, classic, reason("aws-native:eks:Capability"))
 }
+
+// TestAWSNativeHeuristic_WebFunctionStatesNoCarbon checks that the web function,
+// which returns no impact metrics, says so in its billing detail and pricing spec.
+func TestAWSNativeHeuristic_WebFunctionStatesNoCarbon(t *testing.T) {
+	plugin := newAWSNativeHeuristicPlugin()
+	resource := &pbc.ResourceDescriptor{
+		Provider:     "aws",
+		ResourceType: "aws-native:lambda:WebFunction",
+		Region:       "us-east-1",
+	}
+	cost, err := plugin.GetProjectedCost(t.Context(), &pbc.GetProjectedCostRequest{Resource: resource})
+	require.NoError(t, err)
+	assert.Empty(t, cost.GetImpactMetrics())
+	assert.Contains(t, cost.GetBillingDetail(), "Carbon estimate not available")
+
+	spec, err := plugin.GetPricingSpec(t.Context(), &pbc.GetPricingSpecRequest{Resource: resource})
+	require.NoError(t, err)
+	assert.Contains(t, spec.GetSpec().GetDescription(), "Carbon estimate not available")
+}

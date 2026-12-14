@@ -7,9 +7,10 @@ import (
 
 // lambdaWebFunctionDetail explains why a Lambda web function is $0 without
 // usage. It bills active CPU and requests, not the GB-seconds of a function,
-// and the plan carries no usage figures to price.
+// and the plan carries no usage figures to price or to estimate carbon from.
 const lambdaWebFunctionDetail = "Lambda web functions are usage-based: they bill active CPU time and requests. " +
-	"No usage is known at plan time, so the estimate is $0/month until actual cost is available."
+	"No usage is known at plan time, so the estimate is $0/month until actual cost is available. " +
+	"Carbon estimate not available."
 
 // estimateLambdaWebFunction returns the $0 usage row for a Lambda web function.
 // It never reads the Lambda function rate card, because that rate is per GB-second.
