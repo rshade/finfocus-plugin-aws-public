@@ -161,8 +161,7 @@ type resourceTypeInfo struct {
 // parsePulumiResourceType parses a Pulumi resource type string.
 // Format: "provider:module/resource:Type" (e.g., "aws:ec2/instance:Instance").
 func parsePulumiResourceType(resourceType string) (*resourceTypeInfo, error) {
-	// Split by first ":"
-	provider, rest, found := strings.Cut(resourceType, ":")
+	provider, rest, found := strings.Cut(classicAWSType(resourceType), ":")
 	if !found {
 		return nil, errors.New("invalid format: expected 'provider:module/resource:Type'")
 	}

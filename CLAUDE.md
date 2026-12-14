@@ -181,11 +181,22 @@ defaults when no SKU is present. ElastiCache fills `nodeType`. Lambda fills
 memory MB. DynamoDB fills `billingMode`. ELB fills `loadBalancerType`
 (`application` to `alb`, `network` to `nlb`, `gateway` to `gwlb`).
 
-`aws-native:` type tokens resolve through `awsNativeServices`
-(`internal/plugin/aws_native.go`), which `normalizeResourceType` checks first,
-so every RPC sees the same service. Add a native token there only with a
-twin-parity test. `aws-native:lambda:WebFunction` is usage-based: it is
-supported, $0, and SKU-optional, and it never takes a Lambda function rate.
+`aws-native:` type tokens resolve in `internal/plugin/aws_native.go`.
+`classicAWSType` rewrites `aws-native:<mod>:<Res>` to
+`aws:<mod>/<lowerFirst(Res)>:<Res>`, and `normalizeResourceType` classifies
+that with the existing `aws:` branch. `awsNativeOverrides` is checked first.
+A classic entry renames a token to its real twin. A service entry prices a
+token with no twin. An empty entry declines a token that the classic
+service-prefix fallback would price as the wrong resource (for example, any
+`ec2/*` subtype becomes an EC2 instance). Raw-type readers
+(`isCloudWatchAlarm`, `auroraResourceType`, `parsePulumiResourceType`,
+`setGrowthHint`, the reason in `Supports`) go through `classicAWSType`.
+To add a priced token, use a genuine descriptor in
+`testdata/aws_native_heuristic/` and a twin-parity test. Rewrite-correct tokens
+need no entry. A new decline is covered by
+`TestAWSNativeTokens_EveryRPCDeclinesTheDeclined` automatically.
+`aws-native:lambda:WebFunction` is usage-based: supported, $0, and SKU-optional,
+and it never takes a Lambda function rate.
 
 Do not log `attributes`. Tag logs go through `sanitizeTagsForLogging`.
 Production `GetTags()` calls stay in `inputs.go` and in those log lines.

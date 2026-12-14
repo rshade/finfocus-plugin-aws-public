@@ -1,0 +1,306 @@
+{
+  "aws-native:cloudwatch:Alarm": {
+    "attributes": {
+      "alarmName": "probe-heuristic-alarm",
+      "comparisonOperator": "GreaterThanThreshold",
+      "evaluationPeriods": 1,
+      "metricName": "CPUUtilization",
+      "namespace": "AWS/EC2",
+      "period": 300,
+      "statistic": "Average",
+      "threshold": 80
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws-native:cloudwatch:Alarm",
+    "tags": {
+      "alarmName": "probe-heuristic-alarm",
+      "comparisonOperator": "GreaterThanThreshold",
+      "evaluationPeriods": "1",
+      "metricName": "CPUUtilization",
+      "namespace": "AWS/EC2",
+      "period": "300",
+      "statistic": "Average",
+      "threshold": "80"
+    }
+  },
+  "aws-native:ec2:Eip": {
+    "attributes": {
+      "domain": "vpc"
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws-native:ec2:Eip",
+    "tags": {
+      "domain": "vpc"
+    }
+  },
+  "aws-native:ec2:NatGateway": {
+    "attributes": {
+      "allocationId": "eipalloc-0123456789abcdef0",
+      "connectivityType": "public",
+      "subnetId": "subnet-0123456789abcdef0"
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws-native:ec2:NatGateway",
+    "tags": {
+      "allocationId": "eipalloc-0123456789abcdef0",
+      "connectivityType": "public",
+      "subnetId": "subnet-0123456789abcdef0"
+    }
+  },
+  "aws-native:eks:Cluster": {
+    "attributes": {
+      "name": "probe-heuristic-eks",
+      "resourcesVpcConfig": {
+        "subnetIds": [
+          "subnet-0123456789abcdef0",
+          "subnet-0fedcba9876543210"
+        ]
+      },
+      "roleArn": "arn:aws:iam::123456789012:role/probe-heuristic-eks-role",
+      "upgradePolicy": {
+        "supportType": "EXTENDED"
+      },
+      "version": "1.31"
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws-native:eks:Cluster",
+    "tags": {
+      "name": "probe-heuristic-eks",
+      "resourcesVpcConfig": "subnet-0123456789abcdef0,subnet-0fedcba9876543210",
+      "resourcesVpcConfig.subnetIds.0": "subnet-0123456789abcdef0",
+      "resourcesVpcConfig.subnetIds.1": "subnet-0fedcba9876543210",
+      "roleArn": "arn:aws:iam::123456789012:role/probe-heuristic-eks-role",
+      "upgradePolicy": "EXTENDED",
+      "upgradePolicy.supportType": "EXTENDED",
+      "version": "1.31"
+    }
+  },
+  "aws-native:lambda:Function": {
+    "attributes": {
+      "code": {
+        "zipFile": "exports.handler = async () => ({ statusCode: 200 });"
+      },
+      "functionName": "probe-heuristic-fn",
+      "handler": "index.handler",
+      "memorySize": 256,
+      "role": "arn:aws:iam::123456789012:role/probe-heuristic-role",
+      "runtime": "nodejs20.x",
+      "timeout": 10
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws-native:lambda:Function",
+    "tags": {
+      "code": "exports.handler = async () => ({ statusCode: 200 });",
+      "code.zipFile": "exports.handler = async () => ({ statusCode: 200 });",
+      "functionName": "probe-heuristic-fn",
+      "handler": "index.handler",
+      "memorySize": "256",
+      "role": "arn:aws:iam::123456789012:role/probe-heuristic-role",
+      "runtime": "nodejs20.x",
+      "timeout": "10"
+    }
+  },
+  "aws-native:logs:LogGroup": {
+    "attributes": {
+      "logGroupName": "/probe/heuristic/app",
+      "retentionInDays": 14
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws-native:logs:LogGroup",
+    "tags": {
+      "logGroupName": "/probe/heuristic/app",
+      "retentionInDays": "14"
+    }
+  },
+  "aws-native:s3:Bucket": {
+    "attributes": {
+      "bucketName": "probe-heuristic-bucket"
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws-native:s3:Bucket",
+    "tags": {
+      "bucketName": "probe-heuristic-bucket"
+    }
+  },
+  "aws:cloudwatch/logGroup:LogGroup": {
+    "attributes": {
+      "name": "/probe/heuristic/app",
+      "region": "us-east-1",
+      "retentionInDays": 14,
+      "tagsAll": {}
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws:cloudwatch/logGroup:LogGroup",
+    "tags": {
+      "__defaults": "",
+      "name": "/probe/heuristic/app",
+      "region": "us-east-1",
+      "retentionInDays": "14",
+      "tagsAll": "map[]"
+    }
+  },
+  "aws:cloudwatch/metricAlarm:MetricAlarm": {
+    "attributes": {
+      "actionsEnabled": true,
+      "comparisonOperator": "GreaterThanThreshold",
+      "evaluationPeriods": 1,
+      "metricName": "CPUUtilization",
+      "name": "probe-heuristic-alarm",
+      "namespace": "AWS/EC2",
+      "period": 300,
+      "region": "us-east-1",
+      "statistic": "Average",
+      "tagsAll": {},
+      "threshold": 80,
+      "treatMissingData": "missing"
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws:cloudwatch/metricAlarm:MetricAlarm",
+    "tags": {
+      "__defaults": "actionsEnabled,treatMissingData",
+      "actionsEnabled": "true",
+      "comparisonOperator": "GreaterThanThreshold",
+      "evaluationPeriods": "1",
+      "metricName": "CPUUtilization",
+      "name": "probe-heuristic-alarm",
+      "namespace": "AWS/EC2",
+      "period": "300",
+      "region": "us-east-1",
+      "statistic": "Average",
+      "tagsAll": "map[]",
+      "threshold": "80",
+      "treatMissingData": "missing"
+    }
+  },
+  "aws:ec2/eip:Eip": {
+    "attributes": {
+      "domain": "vpc",
+      "region": "us-east-1",
+      "tagsAll": {}
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws:ec2/eip:Eip",
+    "tags": {
+      "__defaults": "",
+      "domain": "vpc",
+      "region": "us-east-1",
+      "tagsAll": "map[]"
+    }
+  },
+  "aws:ec2/natGateway:NatGateway": {
+    "attributes": {
+      "allocationId": "eipalloc-0123456789abcdef0",
+      "connectivityType": "public",
+      "region": "us-east-1",
+      "subnetId": "subnet-0123456789abcdef0",
+      "tagsAll": {}
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws:ec2/natGateway:NatGateway",
+    "sku": "natgateway",
+    "tags": {
+      "__defaults": "",
+      "allocationId": "eipalloc-0123456789abcdef0",
+      "connectivityType": "public",
+      "region": "us-east-1",
+      "subnetId": "subnet-0123456789abcdef0",
+      "tagsAll": "map[]"
+    }
+  },
+  "aws:eks/cluster:Cluster": {
+    "attributes": {
+      "bootstrapSelfManagedAddons": true,
+      "name": "probe-heuristic-eks",
+      "region": "us-east-1",
+      "roleArn": "arn:aws:iam::123456789012:role/probe-heuristic-eks-role",
+      "tagsAll": {},
+      "upgradePolicy": {
+        "supportType": "EXTENDED"
+      },
+      "version": "1.31",
+      "vpcConfig": {
+        "endpointPublicAccess": true,
+        "subnetIds": [
+          "subnet-0123456789abcdef0",
+          "subnet-0fedcba9876543210"
+        ]
+      }
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws:eks/cluster:Cluster",
+    "sku": "cluster",
+    "tags": {
+      "__defaults": "bootstrapSelfManagedAddons",
+      "bootstrapSelfManagedAddons": "true",
+      "name": "probe-heuristic-eks",
+      "region": "us-east-1",
+      "roleArn": "arn:aws:iam::123456789012:role/probe-heuristic-eks-role",
+      "tagsAll": "map[]",
+      "upgradePolicy": "map[__defaults:[] supportType:EXTENDED]",
+      "upgradePolicy.supportType": "EXTENDED",
+      "version": "1.31",
+      "vpcConfig": "map[__defaults:[endpointPublicAccess] endpointPublicAccess:true subnetIds:[subnet-0123456789abcdef0 subnet-0fedcba9876543210]]",
+      "vpcConfig.endpointPublicAccess": "true",
+      "vpcConfig.subnetIds.0": "subnet-0123456789abcdef0",
+      "vpcConfig.subnetIds.1": "subnet-0fedcba9876543210"
+    }
+  },
+  "aws:lambda/function:Function": {
+    "attributes": {
+      "handler": "index.handler",
+      "memorySize": 256,
+      "name": "probe-heuristic-fn",
+      "packageType": "Zip",
+      "region": "us-east-1",
+      "reservedConcurrentExecutions": -1,
+      "role": "arn:aws:iam::123456789012:role/probe-heuristic-role",
+      "runtime": "nodejs20.x",
+      "tagsAll": {},
+      "timeout": 10
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws:lambda/function:Function",
+    "tags": {
+      "__defaults": "packageType,reservedConcurrentExecutions",
+      "handler": "index.handler",
+      "memorySize": "256",
+      "name": "probe-heuristic-fn",
+      "packageType": "Zip",
+      "region": "us-east-1",
+      "reservedConcurrentExecutions": "-1",
+      "role": "arn:aws:iam::123456789012:role/probe-heuristic-role",
+      "runtime": "nodejs20.x",
+      "tagsAll": "map[]",
+      "timeout": "10"
+    }
+  },
+  "aws:s3/bucket:Bucket": {
+    "attributes": {
+      "bucket": "probe-heuristic-bucket",
+      "region": "us-east-1",
+      "tagsAll": {}
+    },
+    "provider": "aws",
+    "region": "us-east-1",
+    "resourceType": "aws:s3/bucket:Bucket",
+    "tags": {
+      "__defaults": "",
+      "bucket": "probe-heuristic-bucket",
+      "region": "us-east-1",
+      "tagsAll": "map[]"
+    }
+  }
+}

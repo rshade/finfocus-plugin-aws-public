@@ -225,7 +225,7 @@ func auroraSupportProduct(product string) bool {
 }
 
 func auroraResourceType(resourceType string) bool {
-	resourceType = strings.ToLower(resourceType)
+	resourceType = strings.ToLower(classicAWSType(resourceType))
 	return containsTypeToken(resourceType, "rds/cluster") || containsTypeToken(resourceType, "rds/clusterinstance")
 }
 

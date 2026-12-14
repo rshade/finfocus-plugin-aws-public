@@ -35,11 +35,15 @@ const (
 //   - "aws:ec2/vpc:Vpc" -> "vpc"
 //   - "ec2" -> "ec2"
 func normalizeResourceType(resourceType string) string { //nolint:gocognit
-	if service, ok := awsNativeServices[resourceType]; ok {
-		return service
+	if _, declined := awsNativeDeclines[resourceType]; declined {
+		return strings.ToLower(resourceType)
+	}
+	if override := awsNativeOverrides[resourceType]; override.service != "" {
+		return override.service
 	}
 
-	rt := strings.ToLower(resourceType)
+	classic := classicAWSType(resourceType)
+	rt := strings.ToLower(classic)
 
 	// Pattern: aws:<service>/...:... or aws:<service>:...
 	if strings.HasPrefix(rt, "aws:") {
@@ -99,7 +103,7 @@ func normalizeResourceType(resourceType string) string { //nolint:gocognit
 			case eksPath == "nodegroup" || strings.HasPrefix(eksPath, "nodegroup:"):
 				return serviceEKSNodeGroup
 			default:
-				return resourceType
+				return classic
 			}
 		}
 
@@ -115,7 +119,7 @@ func normalizeResourceType(resourceType string) string { //nolint:gocognit
 			if efsPath == "filesystem" || strings.HasPrefix(efsPath, "filesystem:") {
 				return serviceEFS
 			}
-			return resourceType
+			return classic
 		}
 
 		parts := strings.Split(rt[4:], "/")
@@ -141,8 +145,8 @@ func normalizeResourceType(resourceType string) string { //nolint:gocognit
 			}
 		}
 		// If it's an AWS resource but we don't recognize the service canonical form,
-		// return the original string to preserve information for detectService fallback.
-		return resourceType
+		// return its aws form to preserve information for detectService fallback.
+		return classic
 	}
 
 	return rt
@@ -1905,7 +1909,7 @@ const (
 // Log groups stay on the logs estimator. The normalized service name is
 // "cloudwatch" for both, so this checks the original resource type.
 func isCloudWatchAlarm(resourceType string) bool {
-	rt := strings.ToLower(resourceType)
+	rt := strings.ToLower(classicAWSType(resourceType))
 	return strings.Contains(rt, "metricalarm") ||
 		strings.Contains(rt, "metric_alarm") ||
 		strings.Contains(rt, "metric-alarm")
@@ -2370,7 +2374,11 @@ func (p *AWSPublicPlugin) estimateZeroCostResource(
 	}
 
 	// Apply growth hint enrichment (static for networking resources)
-	setGrowthHint(p.logger.With().Str(pluginsdk.FieldTraceID, traceID).Logger(), resource.GetResourceType(), resp)
+	setGrowthHint(
+		p.logger.With().Str(pluginsdk.FieldTraceID, traceID).Logger(),
+		classicAWSType(resource.GetResourceType()),
+		resp,
+	)
 
 	return resp
 }
