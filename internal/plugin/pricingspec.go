@@ -84,50 +84,70 @@ func (p *AWSPublicPlugin) GetPricingSpec(
 	resolver := newServiceResolver(resource.GetResourceType())
 	serviceType := resolver.ServiceType()
 
-	var spec *pbc.PricingSpec
+	spec := p.servicePricingSpec(traceID, resource, serviceType)
 
+	p.stampSpecFreshness(spec, serviceType)
+
+	p.traceLogger(traceID, "GetPricingSpec").Info().
+		Str(pluginsdk.FieldResourceType, resource.GetResourceType()).
+		Str("aws_region", resource.GetRegion()).
+		Int64(pluginsdk.FieldDurationMs, time.Since(start).Milliseconds()).
+		Msg("pricing spec retrieved")
+
+	return &pbc.GetPricingSpecResponse{
+		Spec: spec,
+	}, nil
+}
+
+// servicePricingSpec returns the pricing specification of the service a
+// resource resolves to, or an unsupported spec when no service prices it.
+func (p *AWSPublicPlugin) servicePricingSpec(
+	traceID string,
+	resource *pbc.ResourceDescriptor,
+	serviceType string,
+) *pbc.PricingSpec {
 	switch serviceType {
 	case serviceEC2:
-		spec = p.ec2PricingSpec(resource)
+		return p.ec2PricingSpec(resource)
 	case serviceEBS:
-		spec = p.ebsPricingSpec(resource)
+		return p.ebsPricingSpec(resource)
 	case serviceS3:
-		spec = p.s3PricingSpec(resource)
+		return p.s3PricingSpec(resource)
 	case serviceLambda:
-		spec = p.lambdaPricingSpec(resource)
+		return p.lambdaPricingSpec(resource)
 	case serviceLambdaWebFunction:
-		spec = lambdaWebFunctionPricingSpec(resource)
+		return lambdaWebFunctionPricingSpec(resource)
 	case serviceRDS:
-		spec = p.rdsPricingSpec(traceID, resource)
+		return p.rdsPricingSpec(traceID, resource)
 	case serviceDynamoDB:
-		spec = p.dynamoDBPricingSpec(resource)
+		return p.dynamoDBPricingSpec(resource)
 	case serviceEKS:
-		spec = p.eksPricingSpec(resource)
+		return p.eksPricingSpec(resource)
 	case serviceEKSNodeGroup:
-		spec = p.eksNodeGroupPricingSpec(resource)
+		return p.eksNodeGroupPricingSpec(resource)
 	case serviceELB, serviceALB, serviceNLB:
-		spec = p.elbPricingSpec(resource)
+		return p.elbPricingSpec(resource)
 	case serviceEIP:
-		spec = p.eipPricingSpec(resource)
+		return p.eipPricingSpec(resource)
 	case serviceNATGW:
-		spec = p.natGatewayPricingSpec(resource)
+		return p.natGatewayPricingSpec(resource)
 	case serviceCloudWatch:
-		spec = p.cloudWatchPricingSpec(resource)
+		return p.cloudWatchPricingSpec(resource)
 	case serviceASG:
-		spec = p.asgPricingSpec(resource)
+		return p.asgPricingSpec(resource)
 	case serviceEFS:
-		spec = p.efsPricingSpec(resource)
+		return p.efsPricingSpec(resource)
 	case serviceFargate:
-		spec = p.fargatePricingSpec(resource)
+		return p.fargatePricingSpec(resource)
 	case serviceVPC, serviceSecurityGroup, serviceSubnet, serviceIAM, serviceLaunchTmpl, serviceLaunchConfig,
 		serviceECSTaskDef, serviceECSCluster,
 		serviceEFSMountTarget, serviceEFSAccessPoint,
 		serviceEKSAddon, serviceEKSAccessEntry, serviceEKSAccessPolicyAssociation,
 		serviceEKSPodIdentityAssociation, serviceEKSIdentityProviderConfig, serviceEKSFargateProfile,
 		serviceInternetGateway, serviceRouteTable, serviceRouteTableAssoc, serviceRoute, serviceAddressAssoc:
-		spec = p.zeroCostPricingSpec(resource, serviceType)
+		return p.zeroCostPricingSpec(resource, serviceType)
 	default:
-		spec = &pbc.PricingSpec{
+		return &pbc.PricingSpec{
 			Provider:     resource.GetProvider(),
 			ResourceType: resource.GetResourceType(),
 			Sku:          resource.GetSku(),
@@ -142,18 +162,6 @@ func (p *AWSPublicPlugin) GetPricingSpec(
 			Source: sourceAWSPublic,
 		}
 	}
-
-	p.stampSpecFreshness(spec, serviceType)
-
-	p.traceLogger(traceID, "GetPricingSpec").Info().
-		Str(pluginsdk.FieldResourceType, resource.GetResourceType()).
-		Str("aws_region", resource.GetRegion()).
-		Int64(pluginsdk.FieldDurationMs, time.Since(start).Milliseconds()).
-		Msg("pricing spec retrieved")
-
-	return &pbc.GetPricingSpecResponse{
-		Spec: spec,
-	}, nil
 }
 
 // ec2PricingSpec returns the pricing specification for an EC2 instance.
