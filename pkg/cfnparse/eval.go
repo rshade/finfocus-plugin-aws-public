@@ -34,6 +34,9 @@ const (
 	// splitPartBytes approximates the per-element cost of an Fn::Split
 	// result (a string header boxed in an interface).
 	splitPartBytes = 16
+	// sharedEntryBytes approximates the cost of one list or mapping entry when
+	// a cached value is expanded into attributes.
+	sharedEntryBytes = 16
 )
 
 type evalResult struct {
@@ -324,10 +327,49 @@ func (c *evalContext) chargeBytes(n int) bool {
 	return false
 }
 
+// chargeShared charges the expanded size of a reused list or mapping: every
+// leaf's bytes plus sharedEntryBytes per entry. The walk stops once the
+// request's byte budget is exhausted, so it never costs more than the budget.
+func (c *evalContext) chargeShared(v any) bool {
+	switch v.(type) {
+	case []any, map[string]any:
+	default:
+		return true
+	}
+	limit := MaxEvalBytes - c.budget.bytes
+	n := 0
+	var walk func(any) bool
+	walk = func(v any) bool {
+		switch val := v.(type) {
+		case []any:
+			for _, elem := range val {
+				n += sharedEntryBytes
+				if n > limit || !walk(elem) {
+					return false
+				}
+			}
+		case map[string]any:
+			for key, elem := range val {
+				n += sharedEntryBytes + len(key)
+				if n > limit || !walk(elem) {
+					return false
+				}
+			}
+		case string:
+			n += len(val)
+		}
+		return n <= limit
+	}
+	walk(v)
+	return c.chargeBytes(n)
+}
+
 // memoEval evaluates a parameter default or mapping value once per template,
 // so repeated references share one result instead of re-evaluating it, and a
 // value that refers back to itself resolves as unknown. A result cut short by
 // MaxNestingDepth is not cached, because a shallower reference may resolve it.
+// Reusing a cached list or mapping charges its expanded size, because lists
+// that share it can nest it 2^levels times at constant evaluation cost.
 func memoEval[K comparable](
 	c *evalContext,
 	cache map[K]evalResult,
@@ -336,6 +378,9 @@ func memoEval[K comparable](
 	eval func() evalResult,
 ) evalResult {
 	if res, ok := cache[key]; ok {
+		if !c.chargeShared(res.value) {
+			return unknownResult()
+		}
 		return res
 	}
 	if active[key] {

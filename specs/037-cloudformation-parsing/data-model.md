@@ -19,7 +19,7 @@ The CloudFormation parser (`pkg/cfnparse`) transforms untrusted YAML/JSON templa
 | `MaxExpandedNodes` | `100000` | Maximum YAML AST nodes visited during alias/intrinsic expansion |
 | `MaxAliasExpansions` | `10000` | Maximum YAML `*alias` dereferences per document (anti-billion-laughs guard) |
 | `MaxEvalSteps` | `1000000` | Maximum intrinsic evaluation steps per request, across every file. Parameter defaults and mapping values are evaluated once per template and shared, so repeated references cost one evaluation; the step cap bounds the work that sharing cannot, such as a chain cut short by `MaxNestingDepth`. Evaluation also checks the request context, so a cancelled request stops early |
-| `MaxEvalBytes` | `16777216` (16 MiB) | Maximum bytes intrinsic evaluation may build per request: every string `Fn::Join`, `Fn::Sub`, `Fn::Base64`, `Fn::Split`, or a list-typed parameter produces, charged before it is allocated. A breach of either evaluation cap rejects the request with `InvalidArgument` naming the file |
+| `MaxEvalBytes` | `16777216` (16 MiB) | Maximum bytes intrinsic evaluation may build per request: every string `Fn::Join`, `Fn::Sub`, `Fn::Base64`, `Fn::Split`, or a list-typed parameter produces, charged before it is allocated, plus the expanded size of a cached list or mapping each time it is reused. A breach of either evaluation cap rejects the request with `InvalidArgument` naming the file |
 
 ### 2. `ParseOptions`
 

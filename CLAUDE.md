@@ -209,7 +209,11 @@ per template and shared (`memoEval`), so chained references no longer cost
 `2^levels`; a result cut short by `MaxNestingDepth` is not cached, which is
 the case the step cap still bounds
 (`TestSafety_StepBudgetBoundsDepthCutFanOut`). Every new string producer
-must charge `chargeBytes`, or a shared value becomes an amplifier again. A
+must charge `chargeBytes`, or a shared value becomes an amplifier again.
+A reused cached list or mapping is charged its expanded size
+(`chargeShared`): lists of references to a cached list nest it `2^levels`
+times at constant evaluation cost, and `structpb` would walk every leaf
+(`TestSafety_SharedListsAreCharged`). A
 descriptor that breaks a protocol limit (`pluginsdk.ValidateResourceDescriptor`)
 is `InvalidArgument` too; `Internal` is left for real parser bugs. Byte-cap
 tests must keep the built string out of the resource (an `Fn::Sub` local

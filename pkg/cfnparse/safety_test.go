@@ -135,6 +135,32 @@ func TestSafety_RepeatedReferencesEvaluateOnce(t *testing.T) {
 	assert.Equal(t, "x", resp.GetResources()[0].GetResource().GetSku())
 }
 
+// TestSafety_SharedListsAreCharged verifies that reusing a cached list is
+// charged its expanded size.
+//
+// Each parameter default is a list of two references to the previous one, so
+// the last default nests the first 2^levels times while each level costs a
+// few evaluation steps. Converting it into attributes would walk every leaf,
+// so the parser must reject it before that walk.
+func TestSafety_SharedListsAreCharged(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("Parameters:\n  P0: {Type: String, Default: x}\n")
+	const levels = 26
+	for i := 1; i <= levels; i++ {
+		fmt.Fprintf(&b, "  P%d: {Type: String, Default: [!Ref P%d, !Ref P%d]}\n", i, i-1, i-1)
+	}
+	fmt.Fprintf(
+		&b,
+		"Resources:\n  S:\n    Type: AWS::S3::Bucket\n    Properties:\n      StorageClass: !Ref P%d\n",
+		levels,
+	)
+
+	_, err := cfnparse.Parse(t.Context(), contentReq("shared.yaml", b.String(), regionOpts("us-east-1")))
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Contains(t, err.Error(), "shared.yaml: intrinsic evaluation output exceeds maximum")
+}
+
 // TestSafety_EvaluatedBytesAreBounded verifies that the bytes intrinsic
 // evaluation builds are bounded per request, not only per string.
 //
