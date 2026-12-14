@@ -19,13 +19,13 @@ var awsNativeNoActualCostFixtures = map[string]bool{
 	"aws-native:s3:Bucket": true,
 }
 
-const awsNativeDeclinedTokensFile = "testdata/aws_native_heuristic/declined.txt"
+const awsNativeUnsupportedTokensFile = "testdata/aws_native_heuristic/unsupported.txt"
 
 // awsNativePricedFixtureTokens are the aws-native tokens with a genuine
 // descriptor in testdata/aws_native or testdata/aws_native_heuristic. Every
 // RPC must price each one. aws-native:cloudwatch:Alarm is absent: its classic
-// twin is deliberately declined with a "not supported" detail, and the twin
-// parity test covers it.
+// twin is deliberately $0 with a "not supported" detail, and the twin parity
+// test covers it.
 var awsNativePricedFixtureTokens = []string{
 	"aws-native:ec2:Instance",
 	"aws-native:ec2:Volume",
@@ -91,12 +91,12 @@ func TestAWSNativeTokens_EveryRPCAcceptsTheFixtures(t *testing.T) {
 	}
 }
 
-// loadAWSNativeDeclinedTokens reads the declined tokens recorded in testdata.
-// It is independent of awsNativeDeclines, so removing a decline from the code
-// fails the RPC test instead of silently pricing the token.
-func loadAWSNativeDeclinedTokens(t *testing.T) []string {
+// loadAWSNativeUnsupportedTokens reads the tokens that must stay unsupported
+// from testdata. It is independent of the code, so loosening the classic path
+// or dropping a decline fails the RPC test instead of silently pricing a token.
+func loadAWSNativeUnsupportedTokens(t *testing.T) []string {
 	t.Helper()
-	raw, err := os.ReadFile(awsNativeDeclinedTokensFile)
+	raw, err := os.ReadFile(awsNativeUnsupportedTokensFile)
 	require.NoError(t, err)
 	var tokens []string
 	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
@@ -108,20 +108,20 @@ func loadAWSNativeDeclinedTokens(t *testing.T) []string {
 	return tokens
 }
 
-// TestAWSNativeTokens_EveryRPCDeclinesTheDeclined checks that every declined
-// token is refused by every cost RPC. The request carries only the type, since a
-// declined token must be refused without any attribute.
-func TestAWSNativeTokens_EveryRPCDeclinesTheDeclined(t *testing.T) {
+// TestAWSNativeTokens_EveryRPCRefusesUnsupported checks that every token in the
+// unsupported list is refused by every cost RPC. The request carries only the
+// type, since an unsupported token must be refused without any attribute.
+func TestAWSNativeTokens_EveryRPCRefusesUnsupported(t *testing.T) {
 	plugin := newAWSNativeHeuristicPlugin()
 	from := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	for _, token := range loadAWSNativeDeclinedTokens(t) {
+	for _, token := range loadAWSNativeUnsupportedTokens(t) {
 		t.Run(token, func(t *testing.T) {
 			d := &pbc.ResourceDescriptor{Provider: "aws", ResourceType: token, Region: "us-east-1"}
 
 			supports, err := plugin.Supports(t.Context(), &pbc.SupportsRequest{Resource: d})
 			require.NoError(t, err)
-			assert.False(t, supports.GetSupported(), "declined token %s must be unsupported", token)
+			assert.False(t, supports.GetSupported(), "unsupported token %s must be refused", token)
 
 			cost, err := plugin.GetProjectedCost(t.Context(), &pbc.GetProjectedCostRequest{Resource: d})
 			if err == nil {

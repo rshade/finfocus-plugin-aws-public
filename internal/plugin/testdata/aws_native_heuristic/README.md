@@ -16,9 +16,10 @@ skip settings (`skipCredentialsValidation`, `skipMetadataApiCheck`,
 `skipRequestingAccountId` for aws). Descriptors were dumped by core's
 `engine.ConvertToProto` and `engine.BuildAttributes` at core commit d000816.
 
-`declined.txt` lists the aws-native tokens that the heuristic declines on
-purpose. It is a separate record from `awsNativeDeclines`, so removing an entry
-from the code fails `TestAWSNativeTokens_EveryRPCDeclinesTheDeclined`.
+`unsupported.txt` lists the aws-native tokens that must stay unsupported. Each
+one is refused by every cost RPC, which `TestAWSNativeTokens_EveryRPCRefusesUnsupported`
+checks. It is data, not code, so removing the strict classic path or an entry
+from `awsNativeDeclines` makes that test fail.
 
 Regenerate the descriptors when core changes how it builds them. Do not edit
 `core_descriptors.json` by hand.

@@ -184,17 +184,22 @@ memory MB. DynamoDB fills `billingMode`. ELB fills `loadBalancerType`
 `aws-native:` type tokens resolve in `internal/plugin/aws_native.go`.
 `classicAWSType` rewrites `aws-native:<mod>:<Res>` to
 `aws:<mod>/<lowerFirst(Res)>:<Res>`, and `normalizeResourceType` classifies
-that with the existing `aws:` branch. `awsNativeOverrides` is checked first.
-A classic entry renames a token to its real twin. A service entry prices a
-token with no twin. An empty entry declines a token that the classic
-service-prefix fallback would price as the wrong resource (for example, any
-`ec2/*` subtype becomes an EC2 instance). Raw-type readers
+that with the strict classic path, which claims only the types in
+`classicPricedPaths`. So a native token whose rewrite is not priced is refused
+without an entry. `awsNativeOverrides` is checked first. A classic entry renames
+a token to its real twin (`cloudwatch:Alarm`, `logs:LogGroup`, `rds:DbInstance`).
+A service entry prices a token with no twin. `awsNativeDeclines` holds the five
+tokens whose twin is priced by the right service but whose estimator reads
+classic input names the aws-native schema does not carry (`dynamodb:Table`,
+`ecs:Service`, `efs:FileSystem`, `eks:Nodegroup`, `elasticache:ReplicationGroup`).
+Add a decline only with a test that proves the decision. Raw-type readers
 (`isCloudWatchAlarm`, `auroraResourceType`, `parsePulumiResourceType`,
 `setGrowthHint`, the reason in `Supports`) go through `classicAWSType`.
 To add a priced token, use a genuine descriptor in
 `testdata/aws_native_heuristic/` and a twin-parity test. Rewrite-correct tokens
-need no entry. A new decline is covered by
-`TestAWSNativeTokens_EveryRPCDeclinesTheDeclined` automatically.
+need no entry. Tokens that must stay refused go in
+`testdata/aws_native_heuristic/unsupported.txt`, which
+`TestAWSNativeTokens_EveryRPCRefusesUnsupported` checks.
 `aws-native:lambda:WebFunction` is usage-based: supported, $0, and SKU-optional,
 and it never takes a Lambda function rate.
 
