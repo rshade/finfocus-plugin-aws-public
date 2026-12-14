@@ -74,6 +74,7 @@ type evalContext struct {
 	refActive      map[string]bool
 	mapCache       map[*yaml.Node]evalResult
 	mapActive      map[*yaml.Node]bool
+	dynamicScalars map[*yaml.Node]bool
 }
 
 // evalBudget meters intrinsic evaluation across every template in one
@@ -115,6 +116,7 @@ func newEvalContext(
 		refActive:      make(map[string]bool),
 		mapCache:       make(map[*yaml.Node]evalResult),
 		mapActive:      make(map[*yaml.Node]bool),
+		dynamicScalars: make(map[*yaml.Node]bool),
 	}
 }
 
@@ -157,7 +159,7 @@ func (c *evalContext) evalNode(node *yaml.Node) evalResult {
 
 	switch n.Kind {
 	case yaml.ScalarNode:
-		return evalScalarNode(n)
+		return c.evalScalarNode(n)
 	case yaml.SequenceNode:
 		return c.evalSequenceNode(n)
 	case yaml.MappingNode:
@@ -190,7 +192,10 @@ func isIntrinsicKey(key string) bool {
 	}
 }
 
-func evalScalarNode(n *yaml.Node) evalResult {
+// evalScalarNode evaluates a literal scalar. Whether it holds a dynamic
+// reference is computed once per node: a large scalar evaluated a million
+// times would otherwise be rescanned on every step.
+func (c *evalContext) evalScalarNode(n *yaml.Node) evalResult {
 	switch n.Tag {
 	case "!!null":
 		return resolved(nil)
@@ -210,7 +215,12 @@ func evalScalarNode(n *yaml.Node) evalResult {
 			return resolved(fv)
 		}
 	}
-	if strings.Contains(n.Value, dynamicRefPrefix) {
+	dynamic, scanned := c.dynamicScalars[n]
+	if !scanned {
+		dynamic = strings.Contains(n.Value, dynamicRefPrefix)
+		c.dynamicScalars[n] = dynamic
+	}
+	if dynamic {
 		return unknownResult()
 	}
 	return resolved(n.Value)
@@ -784,6 +794,18 @@ func valueToScalarString(v any) (string, bool) {
 // evalNoValue when the block is absent or AWS::NoValue, and evalUnknown when
 // it cannot be resolved statically to a mapping.
 func (c *evalContext) selectBlock(node *yaml.Node) (*yaml.Node, evalKind) {
+	n, kind := c.selectLiteral(node)
+	if kind == evalResolved && n.Kind != yaml.MappingNode {
+		return nil, evalUnknown
+	}
+	return n, kind
+}
+
+// selectLiteral returns the literal node a property resolves to, following
+// Fn::If branches: a mapping, list, or scalar whose own entries are read
+// separately. It reports evalNoValue when the property is absent or
+// AWS::NoValue, and evalUnknown when another intrinsic produces it.
+func (c *evalContext) selectLiteral(node *yaml.Node) (*yaml.Node, evalKind) {
 	n := derefAlias(node)
 	for range MaxNestingDepth {
 		if n == nil {
@@ -791,7 +813,7 @@ func (c *evalContext) selectBlock(node *yaml.Node) (*yaml.Node, evalKind) {
 		}
 		args := ifArgs(n)
 		if args == nil {
-			if n.Kind == yaml.MappingNode && !isIntrinsicNode(n) {
+			if !isIntrinsicNode(n) {
 				return n, evalResolved
 			}
 			if c.evalNode(n).kind == evalNoValue {

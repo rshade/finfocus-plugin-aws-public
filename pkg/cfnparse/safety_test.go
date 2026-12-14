@@ -152,6 +152,33 @@ func sharedChain(levels int, shape string) string {
 	return b.String()
 }
 
+// TestSafety_LargeScalarsAreScannedOnce verifies that a large scalar
+// evaluated many times is scanned for dynamic references once.
+//
+// Each level of the chain is an Fn::Sub whose local variables refer to the
+// previous level twice and alias one 990 KB scalar. The chain is deeper than
+// MaxNestingDepth, so the levels near the cut are evaluated until the step
+// budget, about a million steps. Rescanning the scalar on every step took
+// about 28 seconds; the parser must reach the step budget well inside the
+// deadline.
+func TestSafety_LargeScalarsAreScannedOnce(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("Parameters:\n  Big:\n    Type: String\n    Default: &big \"" +
+		strings.Repeat("{{resolve", 110_000) + "\"\n  P0: {Type: String, Default: x}\n")
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&b, "  P%d: {Type: String, Default: !Sub [\"${a}\", {a: !Ref P%d, b: !Ref P%d, c: *big}]}\n",
+			i, i-1, i-1)
+	}
+	b.WriteString("Resources:\n  Web:\n    Type: AWS::EC2::Instance\n    Properties:\n      InstanceType: !Ref P40\n")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	_, err := cfnparse.Parse(ctx, contentReq("scan.yaml", b.String(), regionOpts("us-east-1")))
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err), "evaluation must not run into the deadline")
+	assert.Contains(t, err.Error(), "scan.yaml: intrinsic evaluation exceeds maximum 1000000 steps")
+}
+
 // TestSafety_SharedListsAreCharged verifies that reusing a cached list or
 // mapping is charged its expanded size, entries and leaf bytes alike.
 //
@@ -180,7 +207,9 @@ func TestSafety_SharedListsAreCharged(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := cfnparse.Parse(t.Context(), contentReq("shared.yaml", tt.body, regionOpts("us-east-1")))
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			_, err := cfnparse.Parse(ctx, contentReq("shared.yaml", tt.body, regionOpts("us-east-1")))
 			require.Error(t, err)
 			assert.Equal(t, codes.InvalidArgument, status.Code(err))
 			assert.Contains(t, err.Error(), "shared.yaml: intrinsic evaluation output exceeds maximum")

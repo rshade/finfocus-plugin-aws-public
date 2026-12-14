@@ -61,23 +61,25 @@ func translateEC2Instance(props *yaml.Node, b *attrBuilder) string {
 	return sku
 }
 
+// extractEC2RootBlockDevice reads the root EBS volume from
+// BlockDeviceMappings, following Fn::If on the list, its entries, and their
+// Ebs blocks. When the root volume cannot be told apart statically,
+// rootBlockDevice is reported unknown rather than guessed from another disk.
 func extractEC2RootBlockDevice(props *yaml.Node, b *attrBuilder) {
-	bdmNode := findMappingValue(props, "BlockDeviceMappings")
-	if bdmNode == nil {
+	seq, kind := b.ctx.selectLiteral(findMappingValue(props, "BlockDeviceMappings"))
+	if kind == evalNoValue {
 		return
 	}
-	n := derefAlias(bdmNode)
-	if n == nil {
-		return
-	}
-	if n.Kind != yaml.SequenceNode || isIntrinsicNode(n) {
-		if b.ctx.evalNode(n).kind != evalNoValue {
-			b.addUnknown("rootBlockDevice")
-		}
+	if kind == evalUnknown || seq.Kind != yaml.SequenceNode {
+		b.addUnknown("rootBlockDevice")
 		return
 	}
 
-	ebsNode := selectRootEBSNode(n, b.ctx)
+	ebsNode, unknown := selectRootEBSNode(seq, b.ctx)
+	if unknown {
+		b.addUnknown("rootBlockDevice")
+		return
+	}
 	if ebsNode == nil {
 		return
 	}
@@ -89,29 +91,42 @@ func extractEC2RootBlockDevice(props *yaml.Node, b *attrBuilder) {
 	}
 }
 
-func selectRootEBSNode(seq *yaml.Node, ctx *evalContext) *yaml.Node {
+// selectRootEBSNode returns the Ebs block of the root device (/dev/xvda or
+// /dev/sda1), or of the first entry with one when no root device is named.
+// It reports unknown when an entry, its device name, or the chosen Ebs block
+// cannot be resolved, since any of them might be the root volume.
+func selectRootEBSNode(seq *yaml.Node, ctx *evalContext) (*yaml.Node, bool) {
 	var firstEBS *yaml.Node
+	uncertain := false
 	for _, elem := range seq.Content {
-		entry := derefAlias(elem)
-		if entry == nil || entry.Kind != yaml.MappingNode {
+		entry, kind := ctx.selectBlock(elem)
+		if kind == evalUnknown {
+			uncertain = true
+		}
+		if kind != evalResolved {
 			continue
 		}
-		ebsNode := findMappingValue(entry, "Ebs")
-		if ebsNode == nil || ebsNode.Kind != yaml.MappingNode {
-			continue
+		dev, devKind := ctx.evalScalarProp(findMappingValue(entry, "DeviceName"))
+		isRoot := devKind == evalResolved && (dev == rootDeviceXVDA || dev == rootDeviceSDA1)
+		ebs, ebsKind := ctx.selectBlock(findMappingValue(entry, "Ebs"))
+		switch {
+		case ebsKind == evalUnknown && isRoot:
+			return nil, true
+		case ebsKind == evalUnknown:
+			uncertain = true
+		case ebsKind == evalResolved && isRoot:
+			return ebs, false
+		case ebsKind == evalResolved && firstEBS == nil:
+			firstEBS = ebs
 		}
-		if firstEBS == nil {
-			firstEBS = ebsNode
-		}
-		if devNode := findMappingValue(entry, "DeviceName"); devNode != nil {
-			if devName, ok := ctx.evalScalarString(devNode); ok {
-				if devName == rootDeviceXVDA || devName == rootDeviceSDA1 {
-					return ebsNode
-				}
-			}
+		if devKind == evalUnknown {
+			uncertain = true
 		}
 	}
-	return firstEBS
+	if uncertain {
+		return nil, true
+	}
+	return firstEBS, false
 }
 
 func translateLambda(props *yaml.Node, b *attrBuilder, globalFunc *yaml.Node) string {

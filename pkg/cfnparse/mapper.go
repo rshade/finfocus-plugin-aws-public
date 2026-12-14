@@ -331,11 +331,19 @@ func setProvisionedThroughput(props *yaml.Node, b *attrBuilder) {
 		})
 }
 
+// translateSimpleTable maps a SAM simple table, which is provisioned only when
+// ProvisionedThroughput resolves to a block.
 func translateSimpleTable(props *yaml.Node, b *attrBuilder) string {
-	ptNode := findMappingValue(props, "ProvisionedThroughput")
-	if ptNode == nil {
+	_, kind := b.ctx.selectBlock(findMappingValue(props, "ProvisionedThroughput"))
+	switch kind {
+	case evalNoValue:
 		b.attrs["billingMode"] = billingModePayPerReq
 		return skuOnDemand
+	case evalUnknown:
+		b.addUnknown("billingMode")
+		setProvisionedThroughput(props, b)
+		return ""
+	case evalResolved:
 	}
 	b.attrs["billingMode"] = billingModeProvisioned
 	setProvisionedThroughput(props, b)

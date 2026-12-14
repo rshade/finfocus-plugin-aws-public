@@ -223,3 +223,98 @@ func normalizeNumbers(m map[string]any) {
 		}
 	}
 }
+
+// TestMapper_RootVolumeFollowsFnIf verifies that the root EBS volume is read
+// through Fn::If on the mapping list, on an entry, and on its Ebs block, and
+// that a root volume that cannot be resolved is reported unknown instead of
+// falling back to another disk.
+func TestMapper_RootVolumeFollowsFnIf(t *testing.T) {
+	res := parseByID(t, `
+Parameters:
+  Env:
+    Type: String
+Conditions:
+  IsDev: !Equals [dev, dev]
+  Unresolved: !Equals [!Ref Env, prod]
+Resources:
+  EbsIf:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.micro
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: !If [IsDev, {VolumeSize: 100, VolumeType: gp3}, {VolumeSize: 8, VolumeType: gp2}]
+        - DeviceName: /dev/sdf
+          Ebs: {VolumeSize: 2000, VolumeType: st1}
+  ListIf:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.micro
+      BlockDeviceMappings: !If [IsDev, [{DeviceName: /dev/xvda, Ebs: {VolumeSize: 50, VolumeType: gp3}}], !Ref AWS::NoValue]
+  EntryIf:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.micro
+      BlockDeviceMappings:
+        - !If [IsDev, {DeviceName: /dev/xvda, Ebs: {VolumeSize: 30, VolumeType: io2}}, !Ref AWS::NoValue]
+  RootUnknown:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.micro
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: !If [Unresolved, {VolumeSize: 100, VolumeType: gp3}, {VolumeSize: 8, VolumeType: gp2}]
+        - DeviceName: /dev/sdf
+          Ebs: {VolumeSize: 2000, VolumeType: st1}
+  EntryUnknown:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.micro
+      BlockDeviceMappings:
+        - !If [Unresolved, {DeviceName: /dev/xvda, Ebs: {VolumeSize: 100, VolumeType: gp3}}, !Ref AWS::NoValue]
+        - DeviceName: /dev/sdf
+          Ebs: {VolumeSize: 2000, VolumeType: st1}
+`, nil)
+
+	root := func(id string) any { return attrsOf(res[id].GetResource())["rootBlockDevice"] }
+	assert.Equal(t, map[string]any{"volumeSize": int64(100), "volumeType": "gp3"}, root("EbsIf"))
+	assert.Equal(t, map[string]any{"volumeSize": int64(50), "volumeType": "gp3"}, root("ListIf"))
+	assert.Equal(t, map[string]any{"volumeSize": int64(30), "volumeType": "io2"}, root("EntryIf"))
+	for _, id := range []string{"EbsIf", "ListIf", "EntryIf"} {
+		assert.Empty(t, res[id].GetUnknownProperties(), id)
+	}
+	for _, id := range []string{"RootUnknown", "EntryUnknown"} {
+		assert.Nil(t, root(id), id)
+		assert.Equal(t, []string{"rootBlockDevice"}, res[id].GetUnknownProperties(), id)
+	}
+}
+
+// TestMapper_SimpleTableBillingFollowsThroughput verifies that a SAM simple
+// table is provisioned only when ProvisionedThroughput resolves to a block:
+// AWS::NoValue means on-demand, and an unresolvable block leaves the billing
+// mode unknown.
+func TestMapper_SimpleTableBillingFollowsThroughput(t *testing.T) {
+	res := parseByID(t, `
+Transform: AWS::Serverless-2016-10-31
+Parameters:
+  Env:
+    Type: String
+Conditions:
+  IsProd: !Equals [dev, prod]
+  Unresolved: !Equals [!Ref Env, prod]
+Resources:
+  NoValue:
+    Type: AWS::Serverless::SimpleTable
+    Properties:
+      ProvisionedThroughput: !If [IsProd, {ReadCapacityUnits: 5, WriteCapacityUnits: 5}, !Ref AWS::NoValue]
+  Unknown:
+    Type: AWS::Serverless::SimpleTable
+    Properties:
+      ProvisionedThroughput: !If [Unresolved, {ReadCapacityUnits: 5, WriteCapacityUnits: 5}, !Ref AWS::NoValue]
+`, nil)
+
+	assert.Equal(t, "on-demand", res["NoValue"].GetResource().GetSku())
+	assert.Equal(t, "PAY_PER_REQUEST", attrsOf(res["NoValue"].GetResource())["billingMode"])
+	assert.Empty(t, res["Unknown"].GetResource().GetSku())
+	assert.Equal(t, []string{"billingMode", "readCapacity", "writeCapacity"}, res["Unknown"].GetUnknownProperties())
+}
