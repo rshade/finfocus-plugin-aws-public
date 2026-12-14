@@ -126,29 +126,31 @@ func TestAWSNative_IAMRoleIsZeroCost(t *testing.T) {
 	assert.Equal(t, classicCost.GetBillingDetail(), nativeCost.GetBillingDetail())
 }
 
-// TestAWSNative_WebFunctionDeclinedAsUsageBased checks that a Lambda web
-// function, which has no classic twin and bills active CPU plus requests,
-// is declined with a reason that names usage-based billing rather than the
-// generic unknown-type reason, and that no RPC hands it a Lambda list rate.
-func TestAWSNative_WebFunctionDeclinedAsUsageBased(t *testing.T) {
+// TestAWSNative_WebFunctionIsAZeroUsageRow checks that a Lambda web
+// function, which has no classic twin, is reported the way classic Lambda is
+// without usage: supported, $0 a month, with a detail that says it is
+// usage-based. It bills active CPU plus requests, not Lambda's GB-seconds,
+// so no RPC may hand it a Lambda function rate.
+func TestAWSNative_WebFunctionIsAZeroUsageRow(t *testing.T) {
 	d := loadAWSNativeDescriptors(t)["aws-native:lambda:WebFunction"]
 	require.NotNil(t, d)
 	plugin := newAWSNativePlugin()
 
 	supports, err := plugin.Supports(t.Context(), &pbc.SupportsRequest{Resource: d})
 	require.NoError(t, err)
-	assert.False(t, supports.GetSupported())
-	assert.Contains(t, strings.ToLower(supports.GetReason()), "usage-based")
-	assert.NotContains(t, supports.GetReason(), "not supported")
+	require.True(t, supports.GetSupported(), supports.GetReason())
 
 	lambdaRates := []float64{awsNativeLambdaRequestRate, awsNativeLambdaGBSecondRate}
 	cost, err := plugin.GetProjectedCost(t.Context(), &pbc.GetProjectedCostRequest{Resource: d})
-	if err == nil {
-		assert.Zero(t, cost.GetCostPerMonth())
-		assert.NotContains(t, lambdaRates, cost.GetUnitPrice(), "projected cost must not use a Lambda rate")
-	}
+	require.NoError(t, err)
+	assert.Zero(t, cost.GetCostPerMonth())
+	assert.Contains(t, strings.ToLower(cost.GetBillingDetail()), "usage-based")
+	assert.NotContains(t, cost.GetBillingDetail(), "not supported")
+	assert.NotContains(t, lambdaRates, cost.GetUnitPrice(), "projected cost must not use a Lambda function rate")
+
 	spec, err := plugin.GetPricingSpec(t.Context(), &pbc.GetPricingSpecRequest{Resource: d})
-	if err == nil {
-		assert.NotContains(t, lambdaRates, spec.GetSpec().GetRatePerUnit(), "pricing spec must not use a Lambda rate")
-	}
+	require.NoError(t, err)
+	assert.NotContains(t, spec.GetSpec().GetDescription(), "not supported")
+	assert.NotContains(t, lambdaRates, spec.GetSpec().GetRatePerUnit(),
+		"pricing spec must not use a Lambda function rate")
 }
