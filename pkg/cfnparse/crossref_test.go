@@ -119,3 +119,49 @@ Resources:
 	isolated := byID["b.yaml:IsolatedASG"].GetResource().GetAttributes().AsMap()
 	assert.NotContains(t, isolated, "ref.launchTemplate.sku")
 }
+
+// TestCrossRef_UnresolvedFieldsAreUnknown verifies that a referenced launch
+// template or task definition field that cannot be resolved statically is
+// reported unknown on the resource that refers to it, so the estimator does
+// not silently apply its own default.
+func TestCrossRef_UnresolvedFieldsAreUnknown(t *testing.T) {
+	res := parseByID(t, `
+Parameters:
+  NoDefault:
+    Type: String
+Resources:
+  LT:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        InstanceType: !Ref NoDefault
+  ASG:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      DesiredCapacity: 2
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LT
+  Nodes:
+    Type: AWS::EKS::Nodegroup
+    Properties:
+      LaunchTemplate:
+        Id: !Ref LT
+  TD:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Cpu: !Ref NoDefault
+      Memory: "2048"
+      EphemeralStorage:
+        SizeInGiB: !Ref NoDefault
+  Svc:
+    Type: AWS::ECS::Service
+    Properties:
+      TaskDefinition: !Ref TD
+      DesiredCount: 2
+`, nil)
+
+	assert.Equal(t, []string{"ref.launchTemplate.sku"}, res["ASG"].GetUnknownProperties())
+	assert.Equal(t, []string{"instanceType"}, res["Nodes"].GetUnknownProperties())
+	assert.Equal(t, []string{"cpu", "ephemeralStorage.sizeInGib"}, res["Svc"].GetUnknownProperties())
+	assert.Equal(t, "2048", attrsOf(res["Svc"].GetResource())["memory"])
+}

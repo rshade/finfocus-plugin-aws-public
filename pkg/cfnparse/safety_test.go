@@ -1,6 +1,7 @@
 package cfnparse_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 	"github.com/stretchr/testify/assert"
@@ -64,28 +66,29 @@ func TestSafety_YAMLAliasBombAndDepth(t *testing.T) {
 	assert.Contains(t, err.Error(), "bomb.yaml")
 }
 
-// TestSafety_IntrinsicFanOutIsBounded verifies that references which fan out
-// cannot make evaluation take exponential time.
-//
-// Each level of a chain refers to the previous level several times, so
-// evaluating the last level without a bound costs 2^levels steps or more from
-// a template of a few kilobytes. The chains stay shallower than
-// MaxNestingDepth, which would otherwise cut them short. The Fn::If chain
-// evaluates a whole list and keeps one element, so its result stays one
-// character long and only a step budget stops it. The parser must reject
-// each template with InvalidArgument naming the file.
-func TestSafety_IntrinsicFanOutIsBounded(t *testing.T) {
-	paramChain := func(levels int, expr string) string {
-		var b strings.Builder
-		b.WriteString("Parameters:\n  P0:\n    Type: String\n    Default: x\n")
-		for i := 1; i <= levels; i++ {
-			fmt.Fprintf(&b, "  P%d:\n    Type: String\n    Default: %s\n", i, fmt.Sprintf(expr, i-1))
-		}
-		b.WriteString("Resources:\n  Web:\n    Type: AWS::EC2::Instance\n    Properties:\n")
-		fmt.Fprintf(&b, "      InstanceType: !Ref P%d\n", levels)
-		return b.String()
+// fanOutChain builds a template whose parameter P<i> default refers to
+// P<i-1> through expr, and whose EC2 instance type is the last level.
+func fanOutChain(levels int, expr string) string {
+	var b strings.Builder
+	b.WriteString("Parameters:\n  P0:\n    Type: String\n    Default: x\n")
+	for i := 1; i <= levels; i++ {
+		fmt.Fprintf(&b, "  P%d:\n    Type: String\n    Default: %s\n", i, fmt.Sprintf(expr, i-1))
 	}
+	b.WriteString("Resources:\n  Web:\n    Type: AWS::EC2::Instance\n    Properties:\n")
+	fmt.Fprintf(&b, "      InstanceType: !Ref P%d\n", levels)
+	return b.String()
+}
 
+// TestSafety_IntrinsicFanOutIsBounded verifies that references which fan out
+// cannot make evaluation take exponential time or memory.
+//
+// Each level of a chain refers to the previous level twice, so its string
+// doubles. Without a bound, the last level costs 2^levels bytes from a
+// template of a few kilobytes. The chains stay shallower than MaxNestingDepth,
+// which would otherwise cut them short. The parser must reject each template
+// with InvalidArgument naming the file, through parameter defaults, Fn::Sub,
+// and mapping values.
+func TestSafety_IntrinsicFanOutIsBounded(t *testing.T) {
 	const mappingLevels = 30
 	var mapping strings.Builder
 	mapping.WriteString("Mappings:\n  M:\n    K:\n      V0: x\n")
@@ -93,23 +96,15 @@ func TestSafety_IntrinsicFanOutIsBounded(t *testing.T) {
 		fmt.Fprintf(&mapping,
 			"      V%d: !Join [\"\", [!FindInMap [M, K, V%d], !FindInMap [M, K, V%d]]]\n", i, i-1, i-1)
 	}
-	fmt.Fprintf(
-		&mapping,
-		"Resources:\n  Web:\n    Type: AWS::EC2::Instance\n    Properties:\n      InstanceType: !FindInMap [M, K, V%d]\n",
-		mappingLevels,
-	)
+	mapping.WriteString("Resources:\n  Web:\n    Type: AWS::EC2::Instance\n    Properties:\n")
+	fmt.Fprintf(&mapping, "      InstanceType: !FindInMap [M, K, V%d]\n", mappingLevels)
 
 	tests := []struct {
 		name string
 		body string
 	}{
-		{name: "parameter defaults via Fn::Join", body: paramChain(30, `!Join ["", [!Ref P%[1]d, !Ref P%[1]d]]`)},
-		{name: "parameter defaults via Fn::Sub", body: paramChain(30, `!Sub "${P%[1]d}${P%[1]d}"`)},
-		{
-			name: "constant-size result via Fn::If and Fn::Select",
-			body: "Conditions:\n  Always: !Equals [a, a]\n" + paramChain(14,
-				`!Select [0, !If [Always, [!Ref P%[1]d, !Ref P%[1]d, !Ref P%[1]d, !Ref P%[1]d], [x]]]`),
-		},
+		{name: "parameter defaults via Fn::Join", body: fanOutChain(30, `!Join ["", [!Ref P%[1]d, !Ref P%[1]d]]`)},
+		{name: "parameter defaults via Fn::Sub", body: fanOutChain(30, `!Sub "${P%[1]d}${P%[1]d}"`)},
 		{name: "mapping values via Fn::FindInMap", body: mapping.String()},
 	}
 	for _, tt := range tests {
@@ -123,23 +118,192 @@ func TestSafety_IntrinsicFanOutIsBounded(t *testing.T) {
 	}
 }
 
-// TestSafety_EvaluatedStringIsBounded verifies that an intrinsic cannot build
-// a string larger than the raw input cap.
+// TestSafety_RepeatedReferencesEvaluateOnce verifies that a parameter default
+// is evaluated once per template, however often it is referenced.
 //
-// A string longer than the whole template can only come from repeating a
-// value, so Fn::Join over a large default is rejected with InvalidArgument
-// before the doubled string is allocated, even though it takes few steps.
-func TestSafety_EvaluatedStringIsBounded(t *testing.T) {
-	big := strings.Repeat("a", 700_000)
-	body := "Parameters:\n  P0:\n    Type: String\n    Default: " + big + "\n" +
-		"  P1:\n    Type: String\n    Default: !Join [\"\", [!Ref P0, !Ref P0]]\n" +
-		"Resources:\n  Web:\n    Type: AWS::EC2::Instance\n    Properties:\n      InstanceType: !Ref P1\n"
+// Each level selects one element from a list of four references to the
+// previous level, so its result stays one character long. Re-evaluating each
+// reference would cost 4^levels steps and exhaust MaxEvalSteps; evaluating
+// each default once resolves the template in linear time.
+func TestSafety_RepeatedReferencesEvaluateOnce(t *testing.T) {
+	body := "Conditions:\n  Always: !Equals [a, a]\n" + fanOutChain(14,
+		`!Select [0, !If [Always, [!Ref P%[1]d, !Ref P%[1]d, !Ref P%[1]d, !Ref P%[1]d], [y]]]`)
 
-	_, err := cfnparse.Parse(t.Context(), contentReq("bigjoin.yaml", body, regionOpts("us-east-1")))
+	resp, err := cfnparse.Parse(t.Context(), contentReq("select.yaml", body, regionOpts("us-east-1")))
+	require.NoError(t, err)
+	require.Len(t, resp.GetResources(), 1)
+	assert.Equal(t, "x", resp.GetResources()[0].GetResource().GetSku())
+}
+
+// TestSafety_EvaluatedBytesAreBounded verifies that the bytes intrinsic
+// evaluation builds are bounded per request, not only per string.
+//
+// Each case builds far more output than its input in few evaluation steps:
+// doubling one large value, or joining, encoding, splitting, or substituting
+// a large value once per resource. The Fn::Sub local variable keeps each
+// result out of the resource, so only the byte budget can stop it. The
+// parser must reject each with InvalidArgument before the output is
+// allocated.
+func TestSafety_EvaluatedBytesAreBounded(t *testing.T) {
+	big := strings.Repeat("a", 400_000)
+	csv := strings.TrimSuffix(strings.Repeat("a,", 200_000), ",")
+
+	perResource := func(def, expr string, n int) string {
+		var b strings.Builder
+		b.WriteString("Parameters:\n  Big:\n    Type: String\n    Default: " + def + "\nResources:\n")
+		for i := range n {
+			fmt.Fprintf(&b, "  R%d:\n    Type: AWS::EC2::Instance\n    Properties:\n      InstanceType: %s\n", i, expr)
+		}
+		return b.String()
+	}
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "doubling a large literal", body: strings.Replace(
+			fanOutChain(6, `!Join ["", [!Ref P%[1]d, !Ref P%[1]d]]`), "Default: x", "Default: "+big, 1)},
+		{name: "joining a large value into many resources", body: perResource(big,
+			`!Sub ["t3.micro", {X: !Join ["", [!Ref Big, x]]}]`, 60)},
+		{name: "encoding a large value into many resources", body: perResource(big,
+			`!Sub ["t3.micro", {X: !Base64 {Ref: Big}}]`, 60)},
+		{
+			name: "splitting a large list once per resource",
+			body: perResource(csv, `!Select [0, !Split [",", !Ref Big]]`, 20),
+		},
+		{name: "substituting a large value into many resources", body: perResource(big,
+			`!Sub ["t3.micro", {X: !Sub "${Big}"}]`, 60)},
+		{name: "repeating a large Fn::Sub prefix through an alias", body: aliasedSubLiteral(400, "${AWS::Region}")},
+		{name: "repeating a large Fn::Sub suffix through an alias", body: aliasedSubLiteral(400, "")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := cfnparse.Parse(t.Context(), contentReq("bytes.yaml", tt.body, regionOpts("us-east-1")))
+			require.Error(t, err)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			assert.Contains(t, err.Error(), "bytes.yaml: intrinsic evaluation output exceeds maximum")
+		})
+	}
+}
+
+// aliasedSubLiteral builds n resources that each evaluate one Fn::Sub of a
+// 50 KB literal, repeated through a YAML alias as an Fn::Sub local variable.
+// The literal is the prefix before suffix, or the whole template when suffix
+// is empty. Each evaluation copies the literal, so the copies must be
+// charged.
+func aliasedSubLiteral(n int, suffix string) string {
+	var b strings.Builder
+	b.WriteString("Resources:\n")
+	for i := range n {
+		fmt.Fprintf(&b, "  R%d:\n    Type: AWS::EC2::Instance\n    Properties:\n      InstanceType: ", i)
+		if i == 0 {
+			b.WriteString("!Sub [t3.micro, {X: &lit !Sub \"" + strings.Repeat("a", 50_000) + suffix + "\"}]\n")
+			continue
+		}
+		b.WriteString("!Sub [t3.micro, {X: *lit}]\n")
+	}
+	return b.String()
+}
+
+// TestSafety_StepBudgetBoundsDepthCutFanOut verifies that MaxEvalSteps stops
+// a fan-out that memoization cannot.
+//
+// Each level is an Fn::Sub whose three local variables refer to the previous
+// level, and the chain is deeper than MaxNestingDepth. Fn::Sub evaluates
+// every local variable even after one is unknown, and a result cut short by
+// the depth limit is not cached, so every level within the depth window is
+// evaluated again for each reference. Its output stays one character, so
+// only the step budget bounds it.
+func TestSafety_StepBudgetBoundsDepthCutFanOut(t *testing.T) {
+	body := fanOutChain(40, `!Sub [x, {A: !Ref P%[1]d, B: !Ref P%[1]d, C: !Ref P%[1]d}]`)
+
+	_, err := cfnparse.Parse(t.Context(), contentReq("deep.yaml", body, regionOpts("us-east-1")))
 	require.Error(t, err)
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
-	assert.Contains(t, err.Error(), "bigjoin.yaml")
-	assert.Contains(t, err.Error(), "bytes")
+	assert.Contains(t, err.Error(), "deep.yaml: intrinsic evaluation exceeds maximum 1000000 steps")
+}
+
+// TestSafety_CancelledContextStopsEvaluation verifies that evaluation checks
+// the request context, so a cancelled request does not run to the step
+// budget.
+func TestSafety_CancelledContextStopsEvaluation(t *testing.T) {
+	body := fanOutChain(40, `!Sub [x, {A: !Ref P%[1]d, B: !Ref P%[1]d, C: !Ref P%[1]d}]`)
+	ctx, cancel := context.WithCancel(t.Context())
+	req := contentReq("deep.yaml", body, regionOpts("us-east-1"))
+	go func() {
+		time.Sleep(time.Millisecond)
+		cancel()
+	}()
+
+	_, err := cfnparse.Parse(ctx, req)
+	require.Error(t, err)
+	assert.Equal(t, codes.Canceled, status.Code(err))
+}
+
+// TestSafety_ResourceLimitsAreInvalidArgument verifies that a resource whose
+// descriptor breaks a protocol limit is rejected as InvalidArgument naming
+// the file and resource, not reported as an internal error.
+func TestSafety_ResourceLimitsAreInvalidArgument(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "attributes over 64 KiB",
+			body: "Resources:\n  B:\n    Type: AWS::S3::Bucket\n    Properties:\n      StorageClass: " +
+				strings.Repeat("a", 70_000) + "\n",
+			want: "attributes size",
+		},
+		{
+			name: "sku over 128 bytes",
+			body: "Resources:\n  B:\n    Type: AWS::EC2::Instance\n    Properties:\n      InstanceType: " +
+				strings.Repeat("a", 200) + "\n",
+			want: "sku length",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := cfnparse.Parse(t.Context(), contentReq("limits.yaml", tt.body, regionOpts("us-east-1")))
+			require.Error(t, err)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			assert.Contains(t, err.Error(), "limits.yaml: resource B")
+			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
+}
+
+// TestSafety_EvaluationBudgetIsPerRequest verifies that the evaluation budget
+// covers a whole request, so splitting a template into files does not
+// multiply it.
+//
+// Each file builds about 10 MiB inside a false condition, so it emits nothing
+// and parses on its own. Two such files exceed MaxEvalBytes together and must
+// be rejected.
+func TestSafety_EvaluationBudgetIsPerRequest(t *testing.T) {
+	half := strings.Repeat("a", 350_000)
+	var b strings.Builder
+	b.WriteString("Parameters:\n  P0:\n    Type: String\n    Default: " + half + "\n")
+	for i := 1; i <= 4; i++ {
+		fmt.Fprintf(&b, "  P%d:\n    Type: String\n    Default: !Join [\"\", [!Ref P%d, !Ref P%d]]\n", i, i-1, i-1)
+	}
+	b.WriteString("Conditions:\n  Never: !Equals [!Ref P4, y]\n")
+	b.WriteString("Resources:\n  Bucket:\n    Type: AWS::S3::Bucket\n    Condition: Never\n")
+	file := b.String()
+
+	_, err := cfnparse.Parse(t.Context(), contentReq("one.yaml", file, nil))
+	require.NoError(t, err)
+
+	_, err = cfnparse.Parse(t.Context(), &pbc.ParseRequest{
+		Format: cfnparse.FormatCFN,
+		Input: &pbc.ParseRequest_Files{Files: &pbc.ParseFileSet{Files: []*pbc.ParseFile{
+			{Path: "a.yaml", Content: []byte(file)},
+			{Path: "b.yaml", Content: []byte(file)},
+		}}},
+	})
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Contains(t, err.Error(), "b.yaml")
 }
 
 func TestSafety_OversizedInputRejected(t *testing.T) {
@@ -204,6 +368,16 @@ func TestPathMode_FiltersMarkersAndRejectsSymlinkEscapeAndFIFO(t *testing.T) {
 		0o600,
 	))
 	require.NoError(t, os.WriteFile(
+		filepath.Join(root, "tsconfig.json"),
+		[]byte("{\n  // comments are not JSON\n  \"compilerOptions\": {}\n}\n"),
+		0o600,
+	))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(root, "chart.yaml"),
+		[]byte("metadata:\n  name: {{ .Release.Name }}\n"),
+		0o600,
+	))
+	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "stack.template"),
 		[]byte("Resources:\n  AppBucket:\n    Type: AWS::S3::Bucket\n"),
 		0o600,
@@ -216,6 +390,21 @@ func TestPathMode_FiltersMarkersAndRejectsSymlinkEscapeAndFIFO(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, resp.GetResources(), 1)
 	assert.Equal(t, "AppBucket", resp.GetResources()[0].GetSourceId())
+
+	// A broken file that looks like a template still fails the request.
+	brokenRoot := t.TempDir()
+	require.NoError(t, os.WriteFile(
+		filepath.Join(brokenRoot, "stack.yaml"),
+		[]byte("Resources:\n  AppBucket:\n    Type: [AWS::S3::Bucket\n"),
+		0o600,
+	))
+	_, err = cfnparse.Parse(t.Context(), &pbc.ParseRequest{
+		Format: cfnparse.FormatCFN,
+		Input:  &pbc.ParseRequest_RootPath{RootPath: brokenRoot},
+	})
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Contains(t, err.Error(), "stack.yaml")
 
 	// Escaping symlink must fail.
 	symRoot := t.TempDir()

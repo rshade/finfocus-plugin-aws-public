@@ -1,6 +1,7 @@
 package cfnparse
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -21,7 +22,7 @@ const (
 // ParseRequest into normalized ResourceDescriptor entries and structured warnings.
 func Parse(ctx context.Context, req *pbc.ParseRequest) (*pbc.ParseResponse, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, status.FromContextError(err).Err()
 	}
 	if err := pluginsdk.ValidateParseRequest(req, Limits()); err != nil {
 		return nil, err
@@ -45,10 +46,11 @@ func Parse(ctx context.Context, req *pbc.ParseRequest) (*pbc.ParseResponse, erro
 	cfnMappings := CloudFormationMappings()
 	multiFile := len(docs) > 1
 	hasRegional := false
+	budget := newEvalBudget(ctx)
 
 	for _, doc := range docs {
 		emitTransformWarnings(doc, resp)
-		evalCtx := newEvalContext(doc, multiFile, params)
+		evalCtx := newEvalContext(doc, multiFile, params, budget)
 		crossRef := buildCrossRefIndex(doc, evalCtx)
 
 		regionalInDoc, evalErr := processDocumentResources(
@@ -59,8 +61,8 @@ func Parse(ctx context.Context, req *pbc.ParseRequest) (*pbc.ParseResponse, erro
 			params[pseudoRegion],
 			resp,
 		)
-		if evalCtx.limitErr != nil {
-			return nil, evalCtx.limitErr
+		if budget.err != nil {
+			return nil, budget.err
 		}
 		if evalErr != nil {
 			return nil, evalErr
@@ -115,6 +117,9 @@ func loadInputDocuments(ctx context.Context, req *pbc.ParseRequest) ([]*template
 	for _, f := range rawFiles {
 		doc, err := loadTemplateDocument(f.GetPath(), f.GetContent())
 		if err != nil {
+			if isPathMode && !mayBeTemplate(f.GetContent()) {
+				continue
+			}
 			return nil, err
 		}
 		if isPathMode && !doc.HasCFNMarker {
@@ -123,6 +128,14 @@ func loadInputDocuments(ctx context.Context, req *pbc.ParseRequest) ([]*template
 		docs = append(docs, doc)
 	}
 	return docs, nil
+}
+
+// mayBeTemplate reports whether a file that failed to load could still be a
+// CloudFormation template. In path mode a file that fails to load is skipped
+// as unrelated (a JSON file with comments, a Helm chart) unless it carries a
+// marker, so a broken template still fails the request.
+func mayBeTemplate(raw []byte) bool {
+	return bytes.Contains(raw, []byte("AWSTemplateFormatVersion")) || bytes.Contains(raw, []byte("Resources"))
 }
 
 func emitTransformWarnings(doc *templateDocument, resp *pbc.ParseResponse) {

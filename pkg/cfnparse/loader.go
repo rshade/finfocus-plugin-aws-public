@@ -27,6 +27,7 @@ type templateDocument struct {
 	HasTransform   bool
 	TransformNames []string
 	Parameters     map[string]*yaml.Node
+	ParameterTypes map[string]string
 	Mappings       map[string]map[string]map[string]*yaml.Node
 	Conditions     map[string]*yaml.Node
 	Globals        map[string]*yaml.Node
@@ -42,6 +43,7 @@ func loadTemplateDocument(path string, raw []byte) (*templateDocument, error) {
 		HasTransform:   false,
 		TransformNames: nil,
 		Parameters:     make(map[string]*yaml.Node),
+		ParameterTypes: make(map[string]string),
 		Mappings:       make(map[string]map[string]map[string]*yaml.Node),
 		Conditions:     make(map[string]*yaml.Node),
 		Globals:        make(map[string]*yaml.Node),
@@ -234,6 +236,10 @@ func extractParameters(doc *templateDocument, node *yaml.Node) {
 		var defaultNode *yaml.Node
 		if paramDef != nil && paramDef.Kind == yaml.MappingNode {
 			defaultNode = findMappingValue(paramDef, "Default")
+			if typeNode := derefAlias(findMappingValue(paramDef, "Type")); typeNode != nil &&
+				typeNode.Kind == yaml.ScalarNode {
+				doc.ParameterTypes[paramName.Value] = strings.TrimSpace(typeNode.Value)
+			}
 		}
 		doc.Parameters[paramName.Value] = defaultNode
 	}

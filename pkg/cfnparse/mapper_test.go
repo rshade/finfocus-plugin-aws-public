@@ -1,0 +1,225 @@
+package cfnparse_test
+
+import (
+	"maps"
+	"testing"
+
+	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
+)
+
+// paramOpts returns parse options with us-east-1 and the given parameter
+// overrides.
+func paramOpts(t *testing.T, overrides map[string]any) *structpb.Struct {
+	t.Helper()
+	params := map[string]any{"AWS::Region": "us-east-1"}
+	maps.Copy(params, overrides)
+	opts, err := structpb.NewStruct(map[string]any{"parameters": params})
+	require.NoError(t, err)
+	return opts
+}
+
+// parseByID parses one template and returns its resources by source ID.
+func parseByID(t *testing.T, body string, opts *structpb.Struct) map[string]*pbc.ParsedResource {
+	t.Helper()
+	if opts == nil {
+		opts = regionOpts("us-east-1")
+	}
+	resp, err := cfnparse.Parse(t.Context(), contentReq("stack.yaml", body, opts))
+	require.NoError(t, err)
+	out := make(map[string]*pbc.ParsedResource, len(resp.GetResources()))
+	for _, r := range resp.GetResources() {
+		out[r.GetSourceId()] = r
+	}
+	return out
+}
+
+// TestMapper_DynamoDBDefaultsToProvisioned verifies that a table without
+// BillingMode is priced as provisioned, which is CloudFormation's default,
+// while an unresolved BillingMode stays unknown.
+func TestMapper_DynamoDBDefaultsToProvisioned(t *testing.T) {
+	res := parseByID(t, `
+Parameters:
+  Mode:
+    Type: String
+Resources:
+  Implicit:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      ProvisionedThroughput: {ReadCapacityUnits: 5, WriteCapacityUnits: 7}
+  Unresolved:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: !Ref Mode
+`, nil)
+
+	implicit := res["Implicit"].GetResource()
+	assert.Equal(t, "provisioned", implicit.GetSku())
+	assert.Equal(t, map[string]any{
+		"billingMode": "PROVISIONED", "readCapacity": int64(5), "writeCapacity": int64(7),
+	}, attrsOf(implicit))
+
+	unresolved := res["Unresolved"]
+	assert.Empty(t, unresolved.GetResource().GetSku())
+	assert.Equal(t, []string{"billingMode"}, unresolved.GetUnknownProperties())
+}
+
+// TestMapper_PropertyBlocksFollowFnIf verifies that a property block chosen
+// by Fn::If, in short or long form, is read from the selected branch, and
+// that a block whose condition cannot be resolved is reported unknown rather
+// than dropped.
+func TestMapper_PropertyBlocksFollowFnIf(t *testing.T) {
+	res := parseByID(t, `
+Parameters:
+  Env:
+    Type: String
+Conditions:
+  IsProd: !Equals [prod, prod]
+  IsDev: !Equals [dev, prod]
+  Unresolved: !Equals [!Ref Env, prod]
+Resources:
+  Short:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: !If [IsProd, {ReadCapacityUnits: 50, WriteCapacityUnits: 70}, {ReadCapacityUnits: 1, WriteCapacityUnits: 1}]
+  Long:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PROVISIONED
+      ProvisionedThroughput:
+        Fn::If: [IsDev, {ReadCapacityUnits: 1, WriteCapacityUnits: 1}, {ReadCapacityUnits: 9, WriteCapacityUnits: 8}]
+  NoValue:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      ProvisionedThroughput: !If [IsDev, {ReadCapacityUnits: 1, WriteCapacityUnits: 1}, !Ref AWS::NoValue]
+  Unknown:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: !If [Unresolved, {ReadCapacityUnits: 1, WriteCapacityUnits: 1}, {ReadCapacityUnits: 2, WriteCapacityUnits: 2}]
+  Cluster:
+    Type: AWS::EKS::Cluster
+    Properties:
+      UpgradePolicy: !If [IsProd, {SupportType: STANDARD}, !Ref AWS::NoValue]
+  Nodes:
+    Type: AWS::EKS::Nodegroup
+    Properties:
+      InstanceTypes: [m5.large]
+      ScalingConfig: {"Fn::If": [IsProd, {DesiredSize: 4}, {DesiredSize: 1}]}
+`, nil)
+
+	assert.Equal(t, int64(50), attrsOf(res["Short"].GetResource())["readCapacity"])
+	assert.Equal(t, int64(70), attrsOf(res["Short"].GetResource())["writeCapacity"])
+	assert.Equal(t, int64(9), attrsOf(res["Long"].GetResource())["readCapacity"])
+	assert.Equal(t, map[string]any{"billingMode": "PAY_PER_REQUEST"}, attrsOf(res["NoValue"].GetResource()))
+	assert.Empty(t, res["NoValue"].GetUnknownProperties())
+	assert.Equal(t, []string{"readCapacity", "writeCapacity"}, res["Unknown"].GetUnknownProperties())
+	assert.Equal(t, "STANDARD", attrsOf(res["Cluster"].GetResource())["supportType"])
+	assert.Equal(t, map[string]any{"desiredSize": int64(4)}, attrsOf(res["Nodes"].GetResource())["scalingConfig"])
+}
+
+// TestMapper_RuntimeValuesStayUnknown verifies that values CloudFormation
+// resolves only at deploy time are reported unknown and never priced: a
+// dynamic reference built by Fn::Sub or Fn::Join, a Systems Manager
+// parameter's default, and a list where a scalar is required.
+func TestMapper_RuntimeValuesStayUnknown(t *testing.T) {
+	body := `
+Parameters:
+  Env:
+    Type: String
+    Default: prod
+  SizeFromSSM:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /app/instance-type
+Mappings:
+  Sizes:
+    App: {Choices: [m5.large, m5.xlarge]}
+Resources:
+  Sub:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Sub '{{resolve:ssm:/${Env}/instance-type}}'
+  Join:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Join ['', ['{{resolve:ssm:/', !Ref Env, '/type}}']]
+  SSM:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Ref SizeFromSSM
+  List:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !FindInMap [Sizes, App, Choices]
+`
+	res := parseByID(t, body, nil)
+	for _, id := range []string{"Sub", "Join", "SSM", "List"} {
+		t.Run(id, func(t *testing.T) {
+			assert.Empty(t, res[id].GetResource().GetSku())
+			assert.Nil(t, res[id].GetResource().GetAttributes())
+			assert.Equal(t, []string{"instanceType"}, res[id].GetUnknownProperties())
+		})
+	}
+
+	overridden := parseByID(t, body, paramOpts(t, map[string]any{"SizeFromSSM": "c5.large"}))
+	assert.Equal(t, "c5.large", overridden["SSM"].GetResource().GetSku(),
+		"an override supplies the value Systems Manager would resolve")
+}
+
+// TestMapper_ListParametersResolveToLists verifies that a list-typed
+// parameter resolves to a list, from its default or an override, so
+// Fn::Select can pick an element.
+func TestMapper_ListParametersResolveToLists(t *testing.T) {
+	body := `
+Parameters:
+  Sizes:
+    Type: CommaDelimitedList
+    Default: t3.micro, m5.large
+  Classes:
+    Type: List<String>
+    Default: db.t3.micro
+Resources:
+  Web:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: !Select [1, !Ref Sizes]
+  DB:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceClass: !Select [0, !Ref Classes]
+      Engine: mysql
+`
+	res := parseByID(t, body, nil)
+	assert.Equal(t, "m5.large", res["Web"].GetResource().GetSku())
+	assert.Equal(t, "db.t3.micro", res["DB"].GetResource().GetSku())
+
+	overridden := parseByID(t, body, paramOpts(t, map[string]any{"Sizes": "c5.large,c5.xlarge"}))
+	assert.Equal(t, "c5.xlarge", overridden["Web"].GetResource().GetSku())
+}
+
+// attrsOf returns a descriptor's attributes as a Go map, with whole numbers
+// as int64 so tests can compare them directly.
+func attrsOf(desc *pbc.ResourceDescriptor) map[string]any {
+	out := desc.GetAttributes().AsMap()
+	normalizeNumbers(out)
+	return out
+}
+
+func normalizeNumbers(m map[string]any) {
+	for k, v := range m {
+		switch val := v.(type) {
+		case float64:
+			if val == float64(int64(val)) {
+				m[k] = int64(val)
+			}
+		case map[string]any:
+			normalizeNumbers(val)
+		}
+	}
+}

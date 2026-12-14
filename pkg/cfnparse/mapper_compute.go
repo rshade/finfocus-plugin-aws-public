@@ -48,10 +48,8 @@ func translateEC2Instance(props *yaml.Node, b *attrBuilder) string {
 		return ""
 	}
 	sku := ""
-	if v, ok := b.setFromNode(props, "InstanceType", "instanceType"); ok {
-		if s, sok := valueToScalarString(v); sok {
-			sku = s
-		}
+	if s, ok := b.setScalarFromNode(props, "InstanceType", "instanceType"); ok {
+		sku = s
 	}
 	if _, ok := b.setFromNode(props, "Tenancy", "tenancy"); !ok {
 		if placement := findMappingValue(props, "Placement"); placement != nil && placement.Kind == yaml.MappingNode {
@@ -72,8 +70,8 @@ func extractEC2RootBlockDevice(props *yaml.Node, b *attrBuilder) {
 	if n == nil {
 		return
 	}
-	if n.Kind != yaml.SequenceNode {
-		if b.ctx.evalNode(n).kind == evalUnknown {
+	if n.Kind != yaml.SequenceNode || isIntrinsicNode(n) {
+		if b.ctx.evalNode(n).kind != evalNoValue {
 			b.addUnknown("rootBlockDevice")
 		}
 		return
@@ -128,21 +126,14 @@ func translateLambda(props *yaml.Node, b *attrBuilder, globalFunc *yaml.Node) st
 }
 
 func resolveLambdaMemorySKU(props *yaml.Node, b *attrBuilder, globalFunc *yaml.Node) string {
-	if v, ok := b.setFromNode(props, "MemorySize", "memorySize"); ok {
-		if s, sok := valueToScalarString(v); sok {
-			return s
-		}
-		return ""
+	if s, ok := b.setScalarFromNode(props, "MemorySize", "memorySize"); ok {
+		return s
 	}
 	if _, unknown := b.unknowns["memorySize"]; unknown || globalFunc == nil {
 		return ""
 	}
-	if gv, gok := b.setFromNode(globalFunc, "MemorySize", "memorySize"); gok {
-		if gs, gsok := valueToScalarString(gv); gsok {
-			return gs
-		}
-	}
-	return ""
+	s, _ := b.setScalarFromNode(globalFunc, "MemorySize", "memorySize")
+	return s
 }
 
 func translateEKSCluster(props *yaml.Node, b *attrBuilder) {
@@ -150,13 +141,9 @@ func translateEKSCluster(props *yaml.Node, b *attrBuilder) {
 		return
 	}
 	b.setFromNode(props, "Version", "version")
-	if upNode := findMappingValue(props, "UpgradePolicy"); upNode != nil {
-		if upNode.Kind == yaml.MappingNode {
-			b.setNestedFromNode(upNode, b.attrs, "SupportType", "supportType", "supportType")
-		} else if b.ctx.evalNode(upNode).kind == evalUnknown {
-			b.addUnknown("supportType")
-		}
-	}
+	b.setBlockFromNode(props, "UpgradePolicy", []string{"supportType"}, func(up *yaml.Node) {
+		b.setNestedFromNode(up, b.attrs, "SupportType", "supportType", "supportType")
+	})
 }
 
 func translateEKSNodegroup(props *yaml.Node, b *attrBuilder, crossRef *crossRefIndex) {
@@ -167,27 +154,36 @@ func translateEKSNodegroup(props *yaml.Node, b *attrBuilder, crossRef *crossRefI
 	if hasInstanceTypes {
 		b.setStringListFromNode(props, "InstanceTypes", "instanceTypes")
 	}
-	if scNode := findMappingValue(props, "ScalingConfig"); scNode != nil {
-		if scNode.Kind == yaml.MappingNode {
-			sc := make(map[string]any)
-			b.setNestedFromNode(scNode, sc, "DesiredSize", "desiredSize", "scalingConfig.desiredSize")
-			if len(sc) > 0 {
-				b.attrs["scalingConfig"] = sc
-			}
-		} else if b.ctx.evalNode(scNode).kind == evalUnknown {
-			b.addUnknown("scalingConfig")
+	b.setBlockFromNode(props, "ScalingConfig", []string{"scalingConfig"}, func(scNode *yaml.Node) {
+		sc := make(map[string]any)
+		b.setNestedFromNode(scNode, sc, "DesiredSize", "desiredSize", "scalingConfig.desiredSize")
+		if len(sc) > 0 {
+			b.attrs["scalingConfig"] = sc
 		}
-	}
+	})
 	b.setFromNode(props, "AmiType", "amiType")
 	b.setFromNode(props, "CapacityType", "capacityType")
 
 	if !hasInstanceTypes && crossRef != nil {
-		if ltNode := findMappingValue(props, "LaunchTemplate"); ltNode != nil && ltNode.Kind == yaml.MappingNode {
-			target := firstRefTarget(ltNode, "Id", "Name")
-			if spec, ok := crossRef.LaunchTemplate[target]; ok && spec.InstanceType != "" {
-				b.attrs["instanceType"] = spec.InstanceType
-			}
-		}
+		setNodegroupLaunchTemplateType(props, b, crossRef)
+	}
+}
+
+// setNodegroupLaunchTemplateType reads a node group's instance type from the
+// same-template launch template it names, or reports it unknown when that
+// template's instance type cannot be resolved.
+func setNodegroupLaunchTemplateType(props *yaml.Node, b *attrBuilder, crossRef *crossRefIndex) {
+	ltNode := findMappingValue(props, "LaunchTemplate")
+	if ltNode == nil || ltNode.Kind != yaml.MappingNode {
+		return
+	}
+	spec, ok := crossRef.LaunchTemplate[firstRefTarget(ltNode, "Id", "Name")]
+	switch {
+	case !ok:
+	case spec.InstanceType != "":
+		b.attrs["instanceType"] = spec.InstanceType
+	case spec.Unknown:
+		b.addUnknown("instanceType")
 	}
 }
 
@@ -209,6 +205,9 @@ func translateASG(props *yaml.Node, b *attrBuilder, crossRef *crossRefIndex) {
 			b.attrs["ref.launchTemplate.type"] = launchTemplatePulumiType
 			b.attrs["ref.launchTemplate.sku"] = spec.InstanceType
 			return
+		} else if ok && spec.Unknown {
+			b.addUnknown("ref.launchTemplate.sku")
+			return
 		}
 	}
 	if lcNode := findMappingValue(props, "LaunchConfigurationName"); lcNode != nil {
@@ -216,6 +215,8 @@ func translateASG(props *yaml.Node, b *attrBuilder, crossRef *crossRefIndex) {
 		if spec, ok := crossRef.LaunchConfiguration[lcTarget]; ok && spec.InstanceType != "" {
 			b.attrs["ref.launchConfiguration.type"] = launchConfigPulumiType
 			b.attrs["ref.launchConfiguration.sku"] = spec.InstanceType
+		} else if ok && spec.Unknown {
+			b.addUnknown("ref.launchConfiguration.sku")
 		}
 	}
 }
@@ -267,6 +268,9 @@ func translateECSService(props *yaml.Node, b *attrBuilder, crossRef *crossRefInd
 	spec, ok := crossRef.TaskDefinition[tdTarget]
 	if !ok {
 		return
+	}
+	for _, path := range spec.Unknowns {
+		b.addUnknown(path)
 	}
 	if spec.CPU != "" {
 		b.attrs["cpu"] = spec.CPU

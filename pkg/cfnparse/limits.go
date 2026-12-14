@@ -28,10 +28,15 @@ const (
 	// MaxAliasExpansions caps YAML alias dereferences per template document.
 	MaxAliasExpansions = 10000
 
-	// MaxEvalSteps caps intrinsic evaluation steps per template document.
-	// References re-evaluate their targets, so a chain that refers to each
-	// previous level twice would otherwise cost 2^levels steps.
+	// MaxEvalSteps caps intrinsic evaluation steps per request, across every
+	// template in it.
 	MaxEvalSteps = 1000000
+
+	// MaxEvalBytes caps the bytes intrinsic evaluation may produce per request:
+	// every string Fn::Join, Fn::Sub, Fn::Base64, or Fn::Split builds. Parameter
+	// defaults and mapping values are evaluated once and shared, so repeating a
+	// reference costs nothing, but building new strings from it is charged.
+	MaxEvalBytes = 16 << 20
 )
 
 // Limits returns the parser's advertised CostParseService limits.

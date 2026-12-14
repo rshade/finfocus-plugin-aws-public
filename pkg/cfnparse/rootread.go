@@ -29,7 +29,7 @@ func readRootFiles(ctx context.Context, rootPath string, maxBytes int64) ([]*pbc
 			return status.Errorf(codes.InvalidArgument, "%s: %v", name, wErr)
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
+			return status.FromContextError(ctxErr).Err()
 		}
 		if entry.IsDir() {
 			if name != "." && isIgnoredWalkDir(entry.Name()) {

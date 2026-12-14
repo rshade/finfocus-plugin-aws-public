@@ -1,13 +1,15 @@
 package cfnparse
 
 import (
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 	"go.yaml.in/yaml/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -64,6 +66,48 @@ func (b *attrBuilder) setFromNode(props *yaml.Node, cfnKey, attrKey string) (any
 		return res.value, true
 	default:
 		return nil, false
+	}
+}
+
+// setScalarFromNode sets a property that must be a scalar, such as one that
+// selects the SKU. A list or mapping is reported unknown rather than turned
+// into a string.
+func (b *attrBuilder) setScalarFromNode(props *yaml.Node, cfnKey, attrKey string) (string, bool) {
+	v, ok := b.setFromNode(props, cfnKey, attrKey)
+	if !ok {
+		return "", false
+	}
+	s, isScalar := valueToScalarString(v)
+	if !isScalar {
+		delete(b.attrs, attrKey)
+		b.addUnknown(attrKey)
+		return "", false
+	}
+	return s, true
+}
+
+// setBlockFromNode reads fields of an optional property block after
+// resolving any Fn::If around it. When the block cannot be resolved, each
+// field path in unknownPaths is reported unknown.
+func (b *attrBuilder) setBlockFromNode(
+	props *yaml.Node,
+	cfnKey string,
+	unknownPaths []string,
+	read func(block *yaml.Node),
+) {
+	node := findMappingValue(props, cfnKey)
+	if node == nil {
+		return
+	}
+	block, kind := b.ctx.selectBlock(node)
+	switch kind {
+	case evalResolved:
+		read(block)
+	case evalUnknown:
+		for _, path := range unknownPaths {
+			b.addUnknown(path)
+		}
+	case evalNoValue:
 	}
 }
 
@@ -172,7 +216,8 @@ func translateResource(
 
 	attrsStruct, err := b.buildStruct()
 	if err != nil {
-		return nil, fmt.Errorf("building attributes for %s: %w", sourceID, err)
+		return nil, status.Errorf(codes.InvalidArgument, "%s: resource %s: building attributes: %v",
+			ctx.filePath, sourceID, err)
 	}
 
 	desc := &pbc.ResourceDescriptor{
@@ -181,6 +226,11 @@ func translateResource(
 		Sku:          sku,
 		Region:       region,
 		Attributes:   attrsStruct,
+	}
+
+	if err = pluginsdk.ValidateResourceDescriptor(desc); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "%s: resource %s: %s",
+			ctx.filePath, sourceID, status.Convert(err).Message())
 	}
 
 	return &pbc.ParsedResource{
@@ -239,20 +289,16 @@ func translateOtherResource(raw rawResource, b *attrBuilder) string {
 
 func translateEBSVolume(props *yaml.Node, b *attrBuilder) string {
 	b.setFromNode(props, "Size", "size")
-	if v, ok := b.setFromNode(props, "VolumeType", "volumeType"); ok {
-		if s, sok := valueToScalarString(v); sok {
-			return s
-		}
+	if s, ok := b.setScalarFromNode(props, "VolumeType", "volumeType"); ok {
+		return s
 	}
 	return ""
 }
 
 func translateRDS(props *yaml.Node, b *attrBuilder) string {
 	sku := ""
-	if v, ok := b.setFromNode(props, "DBInstanceClass", "instanceClass"); ok {
-		if s, sok := valueToScalarString(v); sok {
-			sku = s
-		}
+	if s, ok := b.setScalarFromNode(props, "DBInstanceClass", "instanceClass"); ok {
+		sku = s
 	}
 	b.setFromNode(props, "Engine", "engine")
 	b.setFromNode(props, "EngineVersion", "engineVersion")
@@ -263,24 +309,26 @@ func translateRDS(props *yaml.Node, b *attrBuilder) string {
 	return sku
 }
 
+// translateDynamoDB maps a table. CloudFormation defaults BillingMode to
+// PROVISIONED, so an absent BillingMode is priced as provisioned.
 func translateDynamoDB(props *yaml.Node, b *attrBuilder) string {
 	sku := ""
-	if v, ok := b.setFromNode(props, "BillingMode", "billingMode"); ok {
-		if s, sok := valueToScalarString(v); sok {
-			sku = normalizeBillingModeSKU(s)
-		}
+	if s, ok := b.setScalarFromNode(props, "BillingMode", "billingMode"); ok {
+		sku = normalizeBillingModeSKU(s)
+	} else if _, unknown := b.unknowns["billingMode"]; !unknown {
+		b.attrs["billingMode"] = billingModeProvisioned
+		sku = skuProvisioned
 	}
-	ptNode := findMappingValue(props, "ProvisionedThroughput")
-	if ptNode != nil {
-		if ptNode.Kind == yaml.MappingNode {
-			b.setNestedFromNode(ptNode, b.attrs, "ReadCapacityUnits", "readCapacity", "readCapacity")
-			b.setNestedFromNode(ptNode, b.attrs, "WriteCapacityUnits", "writeCapacity", "writeCapacity")
-		} else if b.ctx.evalNode(ptNode).kind == evalUnknown {
-			b.addUnknown("readCapacity")
-			b.addUnknown("writeCapacity")
-		}
-	}
+	setProvisionedThroughput(props, b)
 	return sku
+}
+
+func setProvisionedThroughput(props *yaml.Node, b *attrBuilder) {
+	b.setBlockFromNode(props, "ProvisionedThroughput", []string{"readCapacity", "writeCapacity"},
+		func(pt *yaml.Node) {
+			b.setNestedFromNode(pt, b.attrs, "ReadCapacityUnits", "readCapacity", "readCapacity")
+			b.setNestedFromNode(pt, b.attrs, "WriteCapacityUnits", "writeCapacity", "writeCapacity")
+		})
 }
 
 func translateSimpleTable(props *yaml.Node, b *attrBuilder) string {
@@ -290,22 +338,14 @@ func translateSimpleTable(props *yaml.Node, b *attrBuilder) string {
 		return skuOnDemand
 	}
 	b.attrs["billingMode"] = billingModeProvisioned
-	if ptNode.Kind == yaml.MappingNode {
-		b.setNestedFromNode(ptNode, b.attrs, "ReadCapacityUnits", "readCapacity", "readCapacity")
-		b.setNestedFromNode(ptNode, b.attrs, "WriteCapacityUnits", "writeCapacity", "writeCapacity")
-	} else if b.ctx.evalNode(ptNode).kind == evalUnknown {
-		b.addUnknown("readCapacity")
-		b.addUnknown("writeCapacity")
-	}
+	setProvisionedThroughput(props, b)
 	return skuProvisioned
 }
 
 func translateElastiCacheCluster(props *yaml.Node, b *attrBuilder) string {
 	sku := ""
-	if v, ok := b.setFromNode(props, "CacheNodeType", "nodeType"); ok {
-		if s, sok := valueToScalarString(v); sok {
-			sku = s
-		}
+	if s, ok := b.setScalarFromNode(props, "CacheNodeType", "nodeType"); ok {
+		sku = s
 	}
 	b.setFromNode(props, "NumCacheNodes", "numCacheNodes")
 	b.setFromNode(props, "Engine", "engine")
@@ -315,10 +355,8 @@ func translateElastiCacheCluster(props *yaml.Node, b *attrBuilder) string {
 
 func translateElastiCacheReplicationGroup(props *yaml.Node, b *attrBuilder) string {
 	sku := ""
-	if v, ok := b.setFromNode(props, "CacheNodeType", "nodeType"); ok {
-		if s, sok := valueToScalarString(v); sok {
-			sku = s
-		}
+	if s, ok := b.setScalarFromNode(props, "CacheNodeType", "nodeType"); ok {
+		sku = s
 	}
 	b.setFromNode(props, "Engine", "engine")
 	b.setFromNode(props, "EngineVersion", "engineVersion")
@@ -379,6 +417,8 @@ func translateELB(props *yaml.Node, b *attrBuilder) string {
 	}
 	s, sok := valueToScalarString(v)
 	if !sok {
+		delete(b.attrs, "loadBalancerType")
+		b.addUnknown("loadBalancerType")
 		return ""
 	}
 	return normalizeELBSKU(s)

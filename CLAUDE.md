@@ -201,13 +201,20 @@ IAM, and zero-cost types; regional classification only decides whether
 `AWS::Region` is required. The router declines a descriptor with no region,
 so leaving it off global types would price them on a regional binary but not
 through the router (`TestCostParse_RouterPlacesGlobalAndZeroCostResources`).
-Intrinsic evaluation is bounded per template by `MaxEvalSteps`, and any
-string it builds by the 1 MiB input cap; a breach is `InvalidArgument`.
-References re-evaluate their targets, so without these a few-kilobyte
-template of chained `Ref`, `Fn::Sub`, or `Fn::FindInMap` values runs in
-exponential time. A fan-out test must stay shallower than
-`MaxNestingDepth`, or the depth cap short-circuits it and the test
-passes without the bound (`TestSafety_IntrinsicFanOutIsBounded`).
+Intrinsic evaluation shares one budget per request, across every file:
+`MaxEvalSteps` steps and `MaxEvalBytes` of built strings, charged before
+allocation, plus a request-context check. A breach is `InvalidArgument`
+naming the file. Parameter defaults and mapping values are evaluated once
+per template and shared (`memoEval`), so chained references no longer cost
+`2^levels`; a result cut short by `MaxNestingDepth` is not cached, which is
+the case the step cap still bounds
+(`TestSafety_StepBudgetBoundsDepthCutFanOut`). Every new string producer
+must charge `chargeBytes`, or a shared value becomes an amplifier again. A
+descriptor that breaks a protocol limit (`pluginsdk.ValidateResourceDescriptor`)
+is `InvalidArgument` too; `Internal` is left for real parser bugs. Byte-cap
+tests must keep the built string out of the resource (an `Fn::Sub` local
+variable does this), or the descriptor limit rejects it first and the test
+passes without the byte cap.
 
 ### GetProjectedCostResponse (Proto Output)
 

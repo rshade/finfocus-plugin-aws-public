@@ -58,7 +58,7 @@ Or directory mode (`root_path`):
 - `format` MUST equal `"cfn"` (otherwise `FailedPrecondition` with `ErrorInfo{Reason: "UNSUPPORTED_FORMAT", Domain: "finfocus.v1.CostParseService"}`).
 - Exactly one of `files` or `root_path` MUST be set (conflicting binary/JSON oneof members or missing input returns `InvalidArgument`).
 - `files[].path` must be a unique portable relative path (no leading `/`, `\`, `:`, NUL, empty segments, `.`, or `..`).
-- `root_path` scans `.yaml`, `.yml`, `.json`, and `.template` regular files within root containment (`os.OpenRoot`, escaping symlinks and non-regular files rejected). Files lacking CloudFormation markers (`AWSTemplateFormatVersion` or `Resources` map with typed entries) are ignored; all bytes read count against `parse_max_input_bytes`.
+- `root_path` scans `.yaml`, `.yml`, `.json`, and `.template` regular files within root containment (`os.OpenRoot`, escaping symlinks and non-regular files rejected). Files lacking CloudFormation markers (`AWSTemplateFormatVersion` or `Resources` map with typed entries) are ignored; all bytes read count against `parse_max_input_bytes`. A file that fails to parse or breaks an AST limit is ignored the same way unless its raw bytes contain `AWSTemplateFormatVersion` or `Resources`, so a JSON file with comments or a Helm chart does not fail the request while a broken template still does.
 - `options` accepts only `"parameters"` (a map of scalar strings/numbers/booleans). Unknown option keys or malformed structures return `InvalidArgument`.
 - `options.parameters["AWS::Region"]` MUST be non-empty whenever any emitted resource belongs to a billable regional AWS service; otherwise `InvalidArgument` is returned citing missing `AWS::Region`.
 

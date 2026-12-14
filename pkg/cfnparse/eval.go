@@ -1,6 +1,7 @@
 package cfnparse
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"strconv"
@@ -26,6 +27,13 @@ const (
 	subArgCount      = 2
 	findInMapArgs    = 3
 	ifArgCount       = 3
+	tagIf            = "!If"
+	// ctxCheckInterval is how many evaluation steps run between checks of
+	// the request context.
+	ctxCheckInterval = 4096
+	// splitPartBytes approximates the per-element cost of an Fn::Split
+	// result (a string header boxed in an interface).
+	splitPartBytes = 16
 )
 
 type evalResult struct {
@@ -50,30 +58,60 @@ type evalContext struct {
 	multiFile      bool
 	paramOverrides map[string]string
 	parameters     map[string]*yaml.Node
+	paramTypes     map[string]string
 	mappings       map[string]map[string]map[string]*yaml.Node
 	conditions     map[string]*yaml.Node
 	condCache      map[string]condResult
 	condStack      map[string]bool
 	rawResources   map[string]rawResource
 	depth          int
-	steps          int
-	limitErr       error
+	depthCuts      int
+	budget         *evalBudget
+	refCache       map[string]evalResult
+	refActive      map[string]bool
+	mapCache       map[*yaml.Node]evalResult
+	mapActive      map[*yaml.Node]bool
 }
 
-func newEvalContext(doc *templateDocument, multiFile bool, overrides map[string]string) *evalContext {
+// evalBudget meters intrinsic evaluation across every template in one
+// request, so splitting a template into many files does not multiply it.
+// It also carries the request context, so a cancelled or expired request
+// stops evaluation.
+type evalBudget struct {
+	ctx   context.Context //nolint:containedctx // Checked between evaluation steps.
+	steps int
+	bytes int
+	err   error
+}
+
+func newEvalBudget(ctx context.Context) *evalBudget {
+	return &evalBudget{ctx: ctx, steps: 0, bytes: 0, err: nil}
+}
+
+func newEvalContext(
+	doc *templateDocument,
+	multiFile bool,
+	overrides map[string]string,
+	budget *evalBudget,
+) *evalContext {
 	return &evalContext{
 		filePath:       doc.Path,
 		multiFile:      multiFile,
 		paramOverrides: overrides,
 		parameters:     doc.Parameters,
+		paramTypes:     doc.ParameterTypes,
 		mappings:       doc.Mappings,
 		conditions:     doc.Conditions,
 		condCache:      make(map[string]condResult),
 		condStack:      make(map[string]bool),
 		rawResources:   doc.Resources,
 		depth:          0,
-		steps:          0,
-		limitErr:       nil,
+		depthCuts:      0,
+		budget:         budget,
+		refCache:       make(map[string]evalResult),
+		refActive:      make(map[string]bool),
+		mapCache:       make(map[*yaml.Node]evalResult),
+		mapActive:      make(map[*yaml.Node]bool),
 	}
 }
 
@@ -82,12 +120,22 @@ func (c *evalContext) evalNode(node *yaml.Node) evalResult {
 	if n == nil {
 		return resolved(nil)
 	}
-	if c.limitErr != nil || c.depth >= MaxNestingDepth {
+	if c.budget.err != nil {
 		return unknownResult()
 	}
-	c.steps++
-	if c.steps > MaxEvalSteps {
+	if c.depth >= MaxNestingDepth {
+		c.depthCuts++
+		return unknownResult()
+	}
+	c.budget.steps++
+	if c.budget.steps > MaxEvalSteps {
 		return c.exceedLimit("intrinsic evaluation exceeds maximum %d steps", MaxEvalSteps)
+	}
+	if c.budget.steps%ctxCheckInterval == 0 {
+		if err := c.budget.ctx.Err(); err != nil {
+			c.budget.err = status.FromContextError(err).Err()
+			return unknownResult()
+		}
 	}
 	c.depth++
 	defer func() { c.depth-- }()
@@ -218,10 +266,12 @@ func (c *evalContext) evalShortTag(n *yaml.Node) evalResult {
 		return c.evalSelect(n)
 	case "!Split":
 		return c.evalSplit(n)
-	case "!If":
+	case tagIf:
 		return c.evalIf(n)
 	case "!Base64":
-		return c.evalBase64(n)
+		arg := *n
+		arg.Tag = ""
+		return c.evalBase64(&arg)
 	default:
 		return unknownResult()
 	}
@@ -253,24 +303,52 @@ func (c *evalContext) evalLongIntrinsic(key string, val *yaml.Node) evalResult {
 	}
 }
 
-// exceedLimit records the first evaluation limit the template breaks and
+// exceedLimit records the first evaluation limit the request breaks and
 // returns an unknown result, so evaluation stops early and the parser can
-// reject the template with InvalidArgument.
+// reject the request with InvalidArgument.
 func (c *evalContext) exceedLimit(format string, args ...any) evalResult {
-	if c.limitErr == nil {
-		c.limitErr = status.Errorf(codes.InvalidArgument, "%s: %s", c.filePath, fmt.Sprintf(format, args...))
+	if c.budget.err == nil {
+		c.budget.err = status.Errorf(codes.InvalidArgument, "%s: %s", c.filePath, fmt.Sprintf(format, args...))
 	}
 	return unknownResult()
 }
 
-// stringTooLong reports whether an evaluated string of n bytes would exceed the
-// raw input cap. A longer string can only come from repeating a value.
-func (c *evalContext) stringTooLong(n int) bool {
-	if int64(n) <= DefaultMaxInputBytes {
-		return false
+// chargeBytes counts n bytes of evaluated output against MaxEvalBytes before
+// they are allocated, and reports false once the request has produced more.
+func (c *evalContext) chargeBytes(n int) bool {
+	c.budget.bytes += n
+	if c.budget.bytes <= MaxEvalBytes {
+		return true
 	}
-	c.exceedLimit("evaluated string exceeds maximum %d bytes", DefaultMaxInputBytes)
-	return true
+	c.exceedLimit("intrinsic evaluation output exceeds maximum %d bytes", MaxEvalBytes)
+	return false
+}
+
+// memoEval evaluates a parameter default or mapping value once per template,
+// so repeated references share one result instead of re-evaluating it, and a
+// value that refers back to itself resolves as unknown. A result cut short by
+// MaxNestingDepth is not cached, because a shallower reference may resolve it.
+func memoEval[K comparable](
+	c *evalContext,
+	cache map[K]evalResult,
+	active map[K]bool,
+	key K,
+	eval func() evalResult,
+) evalResult {
+	if res, ok := cache[key]; ok {
+		return res
+	}
+	if active[key] {
+		return unknownResult()
+	}
+	active[key] = true
+	cuts := c.depthCuts
+	res := eval()
+	delete(active, key)
+	if c.depthCuts == cuts {
+		cache[key] = res
+	}
+	return res
 }
 
 func (c *evalContext) evalRef(name string) evalResult {
@@ -278,7 +356,7 @@ func (c *evalContext) evalRef(name string) evalResult {
 		return noValueResult()
 	}
 	if val, ok := c.paramOverrides[name]; ok {
-		return resolved(val)
+		return c.typedParameter(name, resolved(val))
 	}
 	if name == pseudoRegion {
 		return unknownResult()
@@ -287,16 +365,49 @@ func (c *evalContext) evalRef(name string) evalResult {
 		return unknownResult()
 	}
 	if defaultNode, isParam := c.parameters[name]; isParam {
-		if defaultNode == nil {
+		if defaultNode == nil || isSSMValueType(c.paramTypes[name]) {
 			return unknownResult()
 		}
-		res := c.evalNode(defaultNode)
-		if res.kind == evalResolved && res.value == nil {
-			return unknownResult()
-		}
-		return res
+		return memoEval(c, c.refCache, c.refActive, name, func() evalResult {
+			res := c.evalNode(defaultNode)
+			if res.kind == evalResolved && res.value == nil {
+				return unknownResult()
+			}
+			return c.typedParameter(name, res)
+		})
 	}
 	return unknownResult()
+}
+
+// isSSMValueType reports whether a parameter type resolves through Systems
+// Manager at deploy time. Its default is a parameter name, not the value.
+func isSSMValueType(paramType string) bool {
+	return strings.HasPrefix(paramType, "AWS::SSM::Parameter::Value<")
+}
+
+// isListType reports whether a parameter type resolves to a list, which
+// CloudFormation accepts as a comma-delimited string.
+func isListType(paramType string) bool {
+	inner := strings.TrimSuffix(strings.TrimPrefix(paramType, "AWS::SSM::Parameter::Value<"), ">")
+	return inner == "CommaDelimitedList" || strings.HasPrefix(inner, "List<")
+}
+
+// typedParameter converts a resolved parameter value to its declared type: a
+// list-typed parameter given as a string becomes a list of trimmed elements.
+func (c *evalContext) typedParameter(name string, res evalResult) evalResult {
+	s, isString := res.value.(string)
+	if res.kind != evalResolved || !isString || !isListType(c.paramTypes[name]) {
+		return res
+	}
+	if !c.chargeBytes(len(s) + splitPartBytes*(strings.Count(s, ",")+1)) {
+		return unknownResult()
+	}
+	parts := strings.Split(s, ",")
+	out := make([]any, len(parts))
+	for i, part := range parts {
+		out[i] = strings.TrimSpace(part)
+	}
+	return resolved(out)
 }
 
 func (c *evalContext) evalFindInMap(arg *yaml.Node) evalResult {
@@ -321,7 +432,9 @@ func (c *evalContext) evalFindInMap(arg *yaml.Node) evalResult {
 	if !ok {
 		return unknownResult()
 	}
-	return c.evalNode(target)
+	return memoEval(c, c.mapCache, c.mapActive, target, func() evalResult {
+		return c.evalNode(target)
+	})
 }
 
 func (c *evalContext) evalJoin(arg *yaml.Node) evalResult {
@@ -354,7 +467,6 @@ func (c *evalContext) evalJoin(arg *yaml.Node) evalResult {
 
 func (c *evalContext) joinSequenceNodes(sep string, nodes []*yaml.Node) evalResult {
 	parts := make([]string, 0, len(nodes))
-	total := 0
 	for _, elem := range nodes {
 		res := c.evalNode(elem)
 		if res.kind == evalNoValue {
@@ -367,30 +479,43 @@ func (c *evalContext) joinSequenceNodes(sep string, nodes []*yaml.Node) evalResu
 		if !sOK {
 			return unknownResult()
 		}
-		total += len(s) + len(sep)
-		if c.stringTooLong(total) {
-			return unknownResult()
-		}
 		parts = append(parts, s)
 	}
-	return resolved(strings.Join(parts, sep))
+	return c.joinParts(sep, parts)
 }
 
 func (c *evalContext) joinAnySlice(sep string, sliceVal []any) evalResult {
 	parts := make([]string, 0, len(sliceVal))
-	total := 0
 	for _, item := range sliceVal {
 		s, sOK := valueToScalarString(item)
 		if !sOK {
 			return unknownResult()
 		}
-		total += len(s) + len(sep)
-		if c.stringTooLong(total) {
-			return unknownResult()
-		}
 		parts = append(parts, s)
 	}
-	return resolved(strings.Join(parts, sep))
+	return c.joinParts(sep, parts)
+}
+
+// joinParts charges the joined length against the byte budget before
+// allocating it.
+func (c *evalContext) joinParts(sep string, parts []string) evalResult {
+	n := len(sep) * max(len(parts)-1, 0)
+	for _, s := range parts {
+		n += len(s)
+	}
+	if !c.chargeBytes(n) {
+		return unknownResult()
+	}
+	return builtString(strings.Join(parts, sep))
+}
+
+// builtString returns a string an intrinsic built, or unknown when it forms
+// a dynamic reference, which CloudFormation resolves only at deploy time.
+func builtString(s string) evalResult {
+	if strings.Contains(s, dynamicRefPrefix) {
+		return unknownResult()
+	}
+	return resolved(s)
 }
 
 func (c *evalContext) evalSelect(arg *yaml.Node) evalResult {
@@ -437,6 +562,9 @@ func (c *evalContext) evalSplit(arg *yaml.Node) evalResult {
 	if !ok1 || !ok2 {
 		return unknownResult()
 	}
+	if !c.chargeBytes(len(str) + splitPartBytes*(strings.Count(str, sep)+1)) {
+		return unknownResult()
+	}
 	parts := strings.Split(str, sep)
 	out := make([]any, len(parts))
 	for i, part := range parts {
@@ -470,7 +598,7 @@ func (c *evalContext) evalBase64(arg *yaml.Node) evalResult {
 	if !ok {
 		return unknownResult()
 	}
-	if c.stringTooLong(base64.StdEncoding.EncodedLen(len(str))) {
+	if !c.chargeBytes(base64.StdEncoding.EncodedLen(len(str))) {
 		return unknownResult()
 	}
 	return resolved(base64.StdEncoding.EncodeToString([]byte(str)))
@@ -530,8 +658,14 @@ func (c *evalContext) interpolateSub(tmpl string, localVars map[string]string) e
 	for {
 		openIdx := strings.Index(rest, "${")
 		if openIdx < 0 {
+			if !c.chargeBytes(len(rest)) {
+				return unknownResult()
+			}
 			b.WriteString(rest)
-			return resolved(b.String())
+			return builtString(b.String())
+		}
+		if !c.chargeBytes(openIdx) {
+			return unknownResult()
 		}
 		b.WriteString(rest[:openIdx])
 		expr, remaining, found := strings.Cut(rest[openIdx+subArgCount:], "}")
@@ -541,7 +675,7 @@ func (c *evalContext) interpolateSub(tmpl string, localVars map[string]string) e
 		rest = remaining
 
 		val, ok := c.subExprValue(expr, localVars)
-		if !ok || c.stringTooLong(b.Len()+len(val)) {
+		if !ok || !c.chargeBytes(len(val)) {
 			return unknownResult()
 		}
 		b.WriteString(val)
@@ -595,9 +729,100 @@ func valueToScalarString(v any) (string, bool) {
 		return strconv.FormatFloat(val, 'f', -1, 64), true
 	case bool:
 		return strconv.FormatBool(val), true
-	case nil:
-		return "", false
 	default:
-		return fmt.Sprint(val), true
+		return "", false
 	}
+}
+
+// selectBlock returns the mapping a property block resolves to, following
+// Fn::If branches, so its fields can be read one by one. It reports
+// evalNoValue when the block is absent or AWS::NoValue, and evalUnknown when
+// it cannot be resolved statically to a mapping.
+func (c *evalContext) selectBlock(node *yaml.Node) (*yaml.Node, evalKind) {
+	n := derefAlias(node)
+	for range MaxNestingDepth {
+		if n == nil {
+			return nil, evalNoValue
+		}
+		args := ifArgs(n)
+		if args == nil {
+			if n.Kind == yaml.MappingNode && !isIntrinsicNode(n) {
+				return n, evalResolved
+			}
+			if c.evalNode(n).kind == evalNoValue {
+				return nil, evalNoValue
+			}
+			return nil, evalUnknown
+		}
+		condNode := derefAlias(args[0])
+		if condNode == nil || condNode.Kind != yaml.ScalarNode {
+			return nil, evalUnknown
+		}
+		switch c.evalCondition(condNode.Value) {
+		case condTrue:
+			n = derefAlias(args[1])
+		case condFalse:
+			n = derefAlias(args[2])
+		case condUnknown:
+			return nil, evalUnknown
+		default:
+			return nil, evalUnknown
+		}
+	}
+	return nil, evalUnknown
+}
+
+// ifArgs returns the three arguments of a short- or long-form Fn::If node,
+// or nil when the node is not one.
+func ifArgs(n *yaml.Node) []*yaml.Node {
+	args := n
+	switch {
+	case n.Tag == tagIf:
+	case n.Kind == yaml.MappingNode && len(n.Content) == cfnNodePairStep:
+		key := derefAlias(n.Content[0])
+		if key == nil || key.Value != "Fn::If" {
+			return nil
+		}
+		args = derefAlias(n.Content[1])
+	default:
+		return nil
+	}
+	if args == nil || args.Kind != yaml.SequenceNode || len(args.Content) != ifArgCount {
+		return nil
+	}
+	return args.Content
+}
+
+// isIntrinsicNode reports whether a node is a short-form tag or a long-form
+// single-key intrinsic function rather than a literal value.
+func isIntrinsicNode(n *yaml.Node) bool {
+	if strings.HasPrefix(n.Tag, "!") && !strings.HasPrefix(n.Tag, "!!") {
+		return true
+	}
+	if n.Kind != yaml.MappingNode || len(n.Content) != cfnNodePairStep {
+		return false
+	}
+	key := derefAlias(n.Content[0])
+	return key != nil && key.Kind == yaml.ScalarNode && isIntrinsicKey(key.Value)
+}
+
+// evalScalarProp evaluates an optional scalar property. It reports
+// evalNoValue when the property is absent, and evalUnknown when it cannot be
+// resolved statically to a scalar.
+func (c *evalContext) evalScalarProp(node *yaml.Node) (string, evalKind) {
+	if node == nil {
+		return "", evalNoValue
+	}
+	res := c.evalNode(node)
+	if res.kind != evalResolved {
+		return "", res.kind
+	}
+	if res.value == nil {
+		return "", evalNoValue
+	}
+	s, ok := valueToScalarString(res.value)
+	if !ok {
+		return "", evalUnknown
+	}
+	return s, evalResolved
 }

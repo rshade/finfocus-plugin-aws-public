@@ -82,7 +82,7 @@ func (c *evalContext) evalConditionShortTag(n *yaml.Node) condResult {
 			return c.evalCondition(n.Value)
 		}
 		return condUnknown
-	case "!If":
+	case tagIf:
 		return c.evalConditionIf(n)
 	default:
 		return condUnknown

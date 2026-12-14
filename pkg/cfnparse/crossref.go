@@ -2,25 +2,35 @@ package cfnparse
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
 
+// launchTemplateSpec and launchConfigSpec record the instance type a
+// launch template or configuration resolves to. Unknown is set when the type
+// is present but cannot be resolved statically.
 type launchTemplateSpec struct {
 	InstanceType string
+	Unknown      bool
 }
 
 type launchConfigSpec struct {
 	InstanceType string
+	Unknown      bool
 }
 
+// taskDefinitionSpec records the pricing fields of a task definition.
+// Unknowns lists the referencing service's attribute paths whose task
+// definition value cannot be resolved statically.
 type taskDefinitionSpec struct {
 	CPU                 string
 	Memory              string
 	CPUArchitecture     string
 	OperatingSystem     string
 	EphemeralStorageGiB int64
+	Unknowns            []string
 }
 
 type crossRefIndex struct {
@@ -64,31 +74,17 @@ func buildCrossRefIndex(doc *templateDocument, ctx *evalContext) *crossRefIndex 
 }
 
 func extractLaunchTemplateSpec(props *yaml.Node, ctx *evalContext) launchTemplateSpec {
-	dataNode := findMappingValue(props, "LaunchTemplateData")
-	if dataNode == nil {
-		return launchTemplateSpec{InstanceType: ""}
+	data, kind := ctx.selectBlock(findMappingValue(props, "LaunchTemplateData"))
+	if kind != evalResolved {
+		return launchTemplateSpec{InstanceType: "", Unknown: kind == evalUnknown}
 	}
-	instNode := findMappingValue(dataNode, "InstanceType")
-	if instNode == nil {
-		return launchTemplateSpec{InstanceType: ""}
-	}
-	inst, ok := ctx.evalScalarString(instNode)
-	if !ok {
-		return launchTemplateSpec{InstanceType: ""}
-	}
-	return launchTemplateSpec{InstanceType: inst}
+	inst, instKind := ctx.evalScalarProp(findMappingValue(data, "InstanceType"))
+	return launchTemplateSpec{InstanceType: inst, Unknown: instKind == evalUnknown}
 }
 
 func extractLaunchConfigSpec(props *yaml.Node, ctx *evalContext) launchConfigSpec {
-	instNode := findMappingValue(props, "InstanceType")
-	if instNode == nil {
-		return launchConfigSpec{InstanceType: ""}
-	}
-	inst, ok := ctx.evalScalarString(instNode)
-	if !ok {
-		return launchConfigSpec{InstanceType: ""}
-	}
-	return launchConfigSpec{InstanceType: inst}
+	inst, kind := ctx.evalScalarProp(findMappingValue(props, "InstanceType"))
+	return launchConfigSpec{InstanceType: inst, Unknown: kind == evalUnknown}
 }
 
 func extractTaskDefSpec(props *yaml.Node, ctx *evalContext) taskDefinitionSpec {
@@ -98,53 +94,57 @@ func extractTaskDefSpec(props *yaml.Node, ctx *evalContext) taskDefinitionSpec {
 		CPUArchitecture:     "",
 		OperatingSystem:     "",
 		EphemeralStorageGiB: 0,
+		Unknowns:            nil,
 	}
-	spec.CPU = evalStringProp(props, "Cpu", ctx)
-	spec.Memory = evalStringProp(props, "Memory", ctx)
+	spec.CPU = spec.scalar(props, "Cpu", "cpu", ctx)
+	spec.Memory = spec.scalar(props, "Memory", "memory", ctx)
 	extractTaskDefRuntimePlatform(props, ctx, &spec)
-	spec.EphemeralStorageGiB = extractTaskDefEphemeralGiB(props, ctx)
+	extractTaskDefEphemeralGiB(props, ctx, &spec)
 	return spec
 }
 
-func evalStringProp(props *yaml.Node, key string, ctx *evalContext) string {
-	node := findMappingValue(props, key)
-	if node == nil {
-		return ""
-	}
-	v, ok := ctx.evalScalarString(node)
-	if !ok {
-		return ""
+// scalar evaluates an optional scalar property and records attrPath as
+// unknown when it cannot be resolved.
+func (s *taskDefinitionSpec) scalar(props *yaml.Node, key, attrPath string, ctx *evalContext) string {
+	v, kind := ctx.evalScalarProp(findMappingValue(props, key))
+	if kind == evalUnknown {
+		s.Unknowns = append(s.Unknowns, attrPath)
 	}
 	return v
 }
 
 func extractTaskDefRuntimePlatform(props *yaml.Node, ctx *evalContext, spec *taskDefinitionSpec) {
-	rtNode := findMappingValue(props, "RuntimePlatform")
-	if rtNode == nil || rtNode.Kind != yaml.MappingNode {
-		return
+	rt, kind := ctx.selectBlock(findMappingValue(props, "RuntimePlatform"))
+	switch kind {
+	case evalResolved:
+		spec.CPUArchitecture = spec.scalar(rt, "CpuArchitecture", "runtimePlatform.cpuArchitecture", ctx)
+		spec.OperatingSystem = spec.scalar(rt, "OperatingSystemFamily", "runtimePlatform.operatingSystemFamily", ctx)
+	case evalUnknown:
+		spec.Unknowns = append(spec.Unknowns, "runtimePlatform")
+	case evalNoValue:
 	}
-	spec.CPUArchitecture = evalStringProp(rtNode, "CpuArchitecture", ctx)
-	spec.OperatingSystem = evalStringProp(rtNode, "OperatingSystemFamily", ctx)
 }
 
-func extractTaskDefEphemeralGiB(props *yaml.Node, ctx *evalContext) int64 {
-	esNode := findMappingValue(props, "EphemeralStorage")
-	if esNode == nil || esNode.Kind != yaml.MappingNode {
-		return 0
+func extractTaskDefEphemeralGiB(props *yaml.Node, ctx *evalContext, spec *taskDefinitionSpec) {
+	es, kind := ctx.selectBlock(findMappingValue(props, "EphemeralStorage"))
+	switch kind {
+	case evalResolved:
+	case evalUnknown:
+		spec.Unknowns = append(spec.Unknowns, "ephemeralStorage")
+		return
+	case evalNoValue:
+		return
 	}
-	sizeNode := findMappingValue(esNode, "SizeInGiB")
-	if sizeNode == nil {
-		return 0
+	size, sizeKind := ctx.evalScalarProp(findMappingValue(es, "SizeInGiB"))
+	if sizeKind == evalNoValue {
+		return
 	}
-	res := ctx.evalNode(sizeNode)
-	if res.kind != evalResolved {
-		return 0
+	n, err := strconv.ParseInt(size, 10, 64)
+	if sizeKind == evalUnknown || err != nil || n <= 0 {
+		spec.Unknowns = append(spec.Unknowns, "ephemeralStorage.sizeInGib")
+		return
 	}
-	n, ok := valueToInt64(res.value)
-	if !ok || n <= 0 {
-		return 0
-	}
-	return n
+	spec.EphemeralStorageGiB = n
 }
 
 // extractRefTarget extracts a Logical ID referenced via !Ref, {"Ref": id},
