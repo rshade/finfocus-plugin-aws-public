@@ -1,5 +1,5 @@
 ---
-description: Take the next issue from TASKS.md through implementation and verification in its own worktree, open a small pull request, and stop
+description: Take the next issue from the ROADMAP.md Immediate Focus section through implementation and verification in its own worktree, open a small pull request, and stop
 ---
 
 # Pick an Issue: One Issue Per Invocation
@@ -10,8 +10,9 @@ to a verified pull request, and **stop**. Do not start a second issue.
 Adapted from the Spec Kit `pick-issue` command in `rshade/finfocus`. What
 differs here:
 
-- **The plan of record is [TASKS.md](../../TASKS.md).** It fixes the order and
-  the dependencies. Roadmap labels are context only.
+- **The plan of record is the "Immediate Focus" section of
+  [ROADMAP.md](../../ROADMAP.md).** Its order sets priority, and each entry
+  names its dependencies in its text. Roadmap labels are context only.
 - **One worker, no claims.** Do not post claim comments or add labels. The
   open pull request that says `Closes #N` is the record that an issue is taken.
 - **Pull requests stop at open.** Open the PR, watch its checks, fix real
@@ -45,10 +46,16 @@ stash work you did not create, and never stage with `git add .` or
 
 ## Phase 1: Choose
 
-If the request names an issue number, use it. Otherwise read
-[TASKS.md](../../TASKS.md) and take the **first** row with status `TODO`
-whose dependencies are all merged. Status in `TASKS.md` is a snapshot, so
-always confirm it on GitHub:
+If the request names an issue number, use it. Otherwise read the
+"Immediate Focus" section of [ROADMAP.md](../../ROADMAP.md) and take the
+**first** open entry (`- [ ] #N`) that is not waiting on other work. Entries
+state their order in prose, in two directions:
+
+- "depends on #351" means this entry waits for #351.
+- "fix before #351" means #351 waits for this entry. It does not block the
+  entry that says it.
+
+ROADMAP.md is a snapshot, so always confirm it on GitHub:
 
 ```bash
 gh issue view N --repo "$REPO" --json state,title,labels
@@ -56,16 +63,19 @@ gh pr list --repo "$REPO" --state open --search "N in:body" \
   --json number,title,headRefName
 ```
 
-Skip a row when:
+Skip an entry when:
 
-- the issue is closed (treat it as `DONE`)
-- an open PR already says `Closes #N` (treat it as `IN REVIEW`)
-- a dependency is open or only in an open PR. Do not stack a branch on
-  unmerged work; move to the next eligible row
-- its status is `DECIDE`. Those rows need an owner decision first. You may
-  report on one, but do not implement it
+- the issue is closed (it is done)
+- an open PR already says `Closes #N` (it is in review)
+- something it waits for is still open on GitHub or only in an open PR: a
+  "depends on" issue, or an entry that says to fix it before this one. A
+  closed issue never blocks, even if its roadmap checkbox is still `- [ ]`. Do
+  not stack a branch on unmerged work; move to the next eligible entry
+- it is blocked, `[Researching]`, or labeled `spike`. Those need an owner
+  decision first. You may report on one, but do not implement it
 
-If no row is eligible, report which rows are waiting and on what. Then stop.
+If no entry is eligible, report which entries are waiting and on what. Then
+stop.
 
 ### Reconcile before routing
 
@@ -174,8 +184,7 @@ Update the docs that describe the behavior you changed: `README.md`, the
 
 Update [ROADMAP.md](../../ROADMAP.md) in the same PR: move the issue to
 "Completed Milestones" under the current quarter, using the existing line
-format. Leave [TASKS.md](../../TASKS.md) alone in feature PRs; the owner
-updates it.
+format.
 
 ## Phase 4: Verify
 

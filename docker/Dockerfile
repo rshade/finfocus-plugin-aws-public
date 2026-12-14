@@ -1,6 +1,6 @@
 # Multi-Region Docker Image for finfocus-plugin-aws-public
 # Stage 1: Download and prepare regional binaries
-FROM alpine:3.24 AS downloader
+FROM alpine:3.25 AS downloader
 
 # Install dependencies (no version pinning for security packages)
 RUN apk add --no-cache \
@@ -52,7 +52,7 @@ RUN set -ex; \
     echo "Successfully downloaded and verified all regional binaries"
 
 # Stage 2: Build metrics-aggregator
-FROM golang:1.27.4-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 WORKDIR /workspace
 
@@ -66,7 +66,7 @@ COPY cmd/metrics-aggregator/ cmd/metrics-aggregator/
 RUN go build -o /tmp/metrics-aggregator ./cmd/metrics-aggregator
 
 # Stage 3: Final runtime image
-FROM alpine:3.24
+FROM alpine:3.25
 
 # Install runtime dependencies (no version pinning for security packages)
 RUN apk add --no-cache \

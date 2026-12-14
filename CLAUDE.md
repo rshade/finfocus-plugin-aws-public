@@ -41,9 +41,10 @@ Go 1.27+: Follow standard conventions
 ## Roadmap
 **Important** Keep Roadmap up to date with every PR
 - Roadmap: @ROADMAP.md
-- Work queue: `TASKS.md` sets the order and dependencies for
-  `/pick-issue` (`.claude/commands/pick-issue.md`), which takes one issue per
-  run to an open PR and stops; the owner merges
+- Work queue: the ROADMAP.md "Immediate Focus" section sets the order for
+  `/pick-issue` (`.claude/commands/pick-issue.md`), and each entry names its
+  dependencies. The command takes one issue per run to an open PR and stops;
+  the owner merges
 - Spot pricing belongs in finfocus-plugin-aws-ce, not here (CONTEXT.md rule 5)
 
 ## Architecture
@@ -212,6 +213,43 @@ Terraform fixtures live in `internal/plugin/testdata/terraform/`.
 `TestTerraformMappingsHaveFixtures` fails when a mapping has no fixture.
 The fixture plugin uses a mock pricing client because the fallback
 RDS, Lambda, and DynamoDB embeds have empty product maps.
+
+CloudFormation and SAM template parsing lives in the standalone exported
+package `pkg/cfnparse`, implementing `CostParseService/Parse` (`format: "cfn"`)
+on both `AWSPublicPlugin` (`internal/plugin/parse.go`) and `router.Plugin`
+(`internal/router/parse.go`), and registering `SOURCE_FORMAT_CLOUDFORMATION` in
+`pkg/typeregistry`. CloudFormation fixtures live in
+`internal/plugin/testdata/cfn/` (`TestCFNMappingsHaveFixtures`, `TestCFNFixtures`).
+A supplied `AWS::Region` is stamped on every parsed resource, including S3,
+IAM, and zero-cost types; regional classification only decides whether
+`AWS::Region` is required. The router declines a descriptor with no region,
+so leaving it off global types would price them on a regional binary but not
+through the router (`TestCostParse_RouterPlacesGlobalAndZeroCostResources`).
+Intrinsic evaluation shares one budget per request, across every file:
+`MaxEvalSteps` steps and `MaxEvalBytes` of built strings, charged before
+allocation, plus a request-context check. A breach is `InvalidArgument`
+naming the file. Parameter defaults and mapping values are evaluated once
+per template and shared (`memoEval`), so chained references no longer cost
+`2^levels`; a result cut short by `MaxNestingDepth` is not cached, which is
+the case the step cap still bounds
+(`TestSafety_StepBudgetBoundsDepthCutFanOut`). Every new string producer
+must charge `chargeBytes`, or a shared value becomes an amplifier again.
+A reused cached list or mapping is charged its expanded size
+(`chargeShared`): lists of references to a cached list nest it `2^levels`
+times at constant evaluation cost, and `structpb` would walk every leaf
+(`TestSafety_SharedListsAreCharged`). A scalar's dynamic-reference scan
+is cached per node (`dynamicScalars`): rescanning a 1 MiB scalar on each of
+a million steps took about 28 s (`TestSafety_LargeScalarsAreScannedOnce`).
+Conditions follow the same rules: each condition node charges a step
+(`enterNode`), and a condition result cut short by the depth limit is not
+cached, or a deep chain would cache a false condition as unknown for every
+later resource (`TestMapper_DepthCutConditionsAreNotCached`,
+`TestSafety_ConditionFanOutIsBounded`). A
+descriptor that breaks a protocol limit (`pluginsdk.ValidateResourceDescriptor`)
+is `InvalidArgument` too; `Internal` is left for real parser bugs. Byte-cap
+tests must keep the built string out of the resource (an `Fn::Sub` local
+variable does this), or the descriptor limit rejects it first and the test
+passes without the byte cap.
 
 ### GetProjectedCostResponse (Proto Output)
 
@@ -482,8 +520,12 @@ added to `tools/generate-pricing/main.go` that stripped 85% of pricing data:
 
 ```text
 cmd/
-  finfocus-plugin-aws-public/     # gRPC service entrypoint
-    main.go                          # Calls pluginsdk.Serve()
+  finfocus-plugin-aws-public/          # gRPC service entrypoint (CostSource + CostParse)
+    main.go                            # Calls pluginsdk.Serve()
+  finfocus-plugin-aws-public-router/   # Multi-region router gRPC entrypoint
+    main.go                            # Routes regional RPCs and handles CostParse directly
+pkg/
+  cfnparse/          # Standalone CloudFormation & SAM YAML/JSON parser (CostParse format "cfn")
 internal/
   carbon/
     constants.go     # PUE, default utilization, hours per month
@@ -494,7 +536,8 @@ internal/
     data/
       ccf_instance_specs.csv  # Embedded CCF instance power data
   plugin/
-    plugin.go        # Implements Plugin interface from pluginsdk
+    plugin.go        # Implements Plugin & CostParseProvider interfaces from pluginsdk
+    parse.go         # CostParseService/Parse handler (format: "cfn")
     supports.go      # Supports() logic for resource type + region checks
     projected.go     # GetProjectedCost() logic for EC2/EBS/stubs
     pricingspec.go   # Optional GetPricingSpec() logic
@@ -503,6 +546,11 @@ internal/
   pricing/
     client.go        # Pricing client with thread-safe lookup methods
     embed_*.go       # Region-specific embedded pricing (build-tagged)
+  router/
+    router.go        # Multi-region router and capability advertisement
+    parse.go         # Direct in-process CostParseService/Parse handler
+  typeregistry/
+    typeregistry.go  # SOURCE_FORMAT_TERRAFORM and SOURCE_FORMAT_CLOUDFORMATION mappings
   config/
     config.go        # Configuration (currency, discount factor)
 tools/
@@ -1103,6 +1151,10 @@ carbonGrams = energyWithPUE × gridIntensity × 1,000,000
 **Files:**
 - `internal/carbon/` - Carbon estimation module
 - `internal/carbon/data/ccf_instance_specs.csv` - Embedded instance specs (via `make generate-carbon-data`)
+- `internal/carbon/data/*.csv` are gitignored and generated. A stale local
+  `storage_specs.csv` without `efs` rows fails `TestGetEFSStorageSpec`,
+  `TestEFSEstimator_EstimateCarbonGrams`, and `TestEstimateEFS_Carbon`.
+  Rerun `make generate-carbon-data` after pulling a new storage class
 
 ## Code Style Guidelines
 

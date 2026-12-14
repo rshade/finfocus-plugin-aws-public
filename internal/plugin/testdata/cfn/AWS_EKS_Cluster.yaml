@@ -1,0 +1,8 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Resources:
+  Primary:
+    Type: AWS::EKS::Cluster
+    Properties:
+      Version: "1.28"
+      UpgradePolicy:
+        SupportType: EXTENDED

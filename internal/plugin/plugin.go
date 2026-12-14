@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginid"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginsettings"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pricing"
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
 	"github.com/rshade/finfocus-plugin-aws-public/pkg/typeregistry"
 )
 
@@ -304,15 +306,18 @@ func (p *AWSPublicPlugin) GetPluginInfo(
 	p.traceLogger(traceID, "GetPluginInfo").Info().
 		Msg("providing plugin info")
 
+	baseMeta := map[string]string{
+		"region": p.region,
+		"type":   "public-pricing-fallback",
+	}
+	maps.Copy(baseMeta, cfnparse.ParseMetadata())
+
 	return &pbc.GetPluginInfoResponse{
-		Name:        p.Name(),
-		Version:     p.version,
-		SpecVersion: pluginsdk.SpecVersion,
-		Providers:   []string{providerAWS},
-		Metadata: PricingInfoMetadata(p.pricing, map[string]string{
-			"region": p.region,
-			"type":   "public-pricing-fallback",
-		}),
+		Name:         p.Name(),
+		Version:      p.version,
+		SpecVersion:  pluginsdk.SpecVersion,
+		Providers:    []string{providerAWS},
+		Metadata:     PricingInfoMetadata(p.pricing, baseMeta),
 		Capabilities: p.capabilities(),
 		Settings:     pluginsettings.Region(),
 	}, nil
@@ -336,6 +341,9 @@ func (p *AWSPublicPlugin) capabilities() []pbc.PluginCapability {
 	}
 	if _, ok := any(p).(pluginsdk.ResolveResourceTypesProvider); ok {
 		capabilities = append(capabilities, pbc.PluginCapability_PLUGIN_CAPABILITY_RESOLVE_RESOURCE_TYPES)
+	}
+	if _, ok := any(p).(pluginsdk.CostParseProvider); ok {
+		capabilities = append(capabilities, pbc.PluginCapability_PLUGIN_CAPABILITY_COST_PARSE)
 	}
 	return capabilities
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"maps"
 	"os"
 	"os/signal"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginid"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginsettings"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pricing"
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
 )
 
 // version is the plugin version, set at build time via ldflags.
@@ -106,6 +108,12 @@ func run() error {
 	// Check if web serving is enabled (for browser/testing access)
 	webEnabled := strings.ToLower(os.Getenv("FINFOCUS_PLUGIN_WEB_ENABLED")) == "true"
 
+	baseMeta := map[string]string{
+		"region": region,
+		"type":   "public-pricing-fallback",
+	}
+	maps.Copy(baseMeta, cfnparse.ParseMetadata())
+
 	// Serve using pluginsdk
 	config := pluginsdk.ServeConfig{
 		Plugin: awsPlugin,
@@ -116,11 +124,8 @@ func run() error {
 			Version:     version, // Injected by GoReleaser via -X main.version
 			SpecVersion: pluginsdk.SpecVersion,
 			Providers:   []string{"aws"},
-			Metadata: plugin.PricingInfoMetadata(pricingClient, map[string]string{
-				"region": region,
-				"type":   "public-pricing-fallback",
-			}),
-			Settings: pluginsettings.Region(),
+			Metadata:    plugin.PricingInfoMetadata(pricingClient, baseMeta),
+			Settings:    pluginsettings.Region(),
 		},
 	}
 
