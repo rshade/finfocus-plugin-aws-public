@@ -1,11 +1,11 @@
 [tools]
-go = "1.27.4"
+go = "1.27.5"
 golangci-lint = "2.15.0"
 actionlint = "1.7.12"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.8.0"
 "pipx:specify-cli" = "1.2.5"
 node = "24"
-goreleaser = "2.20.5"
+goreleaser = "2.20.6"
 vale = "3.24.0"
 "aqua:reviewdog/reviewdog" = "0.21.3"
 "npm:@commitlint/cli" = "21.3.0"
