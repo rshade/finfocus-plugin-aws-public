@@ -92,6 +92,7 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] `plugin`: each service claims only the resource types its estimator prices. [M]
 - [x] `plugin`: CloudFormation and SAM templates parsed into resources for pricing. [L]
 - [x] #513 `recommendations`: version upgrades suggested before extended-support fees. Closed 2026-12-06. [M]
 - [x] #512 `pricing`: support lifecycle phases and prices for versioned resources. Closed 2026-12-06. [L]

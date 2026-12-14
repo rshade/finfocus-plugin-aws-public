@@ -1650,15 +1650,30 @@ func TestDetectService(t *testing.T) {
 		{"security group pulumi format", "aws:ec2/securityGroup:SecurityGroup", "securitygroup"},
 		{"subnet pulumi format", "aws:ec2/subnet:Subnet", "subnet"},
 
-		// Resources that should NOT match zero-cost patterns (false positive prevention)
-		// These are EC2/ElastiCache resources that happen to contain "vpc"/"subnet"/"securitygroup" as a prefix,
-		// but they should NOT be classified as zero-cost services. Instead, they get classified by their
-		// parent service (ec2 or elasticache).
-		{"vpcEndpoint should not match vpc", "aws:ec2/vpcEndpoint:VpcEndpoint", "ec2"},
-		{"vpcEndpointService should not match vpc", "aws:ec2/vpcEndpointService:VpcEndpointService", "ec2"},
-		{"vpcPeeringConnection should not match vpc", "aws:ec2/vpcPeeringConnection:VpcPeeringConnection", "ec2"},
-		{"subnetGroup should not match subnet", "aws:elasticache/subnetGroup:SubnetGroup", "elasticache"},
-		{"securityGroupRule should not match securitygroup", "aws:ec2/securityGroupRule:SecurityGroupRule", "ec2"},
+		// Types that share a module with a priced type but have no estimator. They must not match
+		// zero-cost patterns (false positive prevention), and they must not fall back to their module's
+		// service either, so each returns its input unchanged (unsupported).
+		{"vpcEndpoint is unsupported, not vpc", "aws:ec2/vpcEndpoint:VpcEndpoint", "aws:ec2/vpcEndpoint:VpcEndpoint"},
+		{
+			"vpcEndpointService is unsupported, not vpc",
+			"aws:ec2/vpcEndpointService:VpcEndpointService",
+			"aws:ec2/vpcEndpointService:VpcEndpointService",
+		},
+		{
+			"vpcPeeringConnection is unsupported, not vpc",
+			"aws:ec2/vpcPeeringConnection:VpcPeeringConnection",
+			"aws:ec2/vpcPeeringConnection:VpcPeeringConnection",
+		},
+		{
+			"subnetGroup is unsupported, not subnet",
+			"aws:elasticache/subnetGroup:SubnetGroup",
+			"aws:elasticache/subnetGroup:SubnetGroup",
+		},
+		{
+			"securityGroupRule is unsupported, not securitygroup",
+			"aws:ec2/securityGroupRule:SecurityGroupRule",
+			"aws:ec2/securityGroupRule:SecurityGroupRule",
+		},
 
 		// Unsupported - should return input as-is
 		{"unsupported service", "aws:unknown:Service", "aws:unknown:Service"},
