@@ -9,6 +9,10 @@
 // this one table rather than keeping its own. The mappings are static and
 // region-independent: the region binaries, the multi-region router and other
 // AWS plugins such as aws-ce serve the same registry.
+//
+// The registry also resolves CloudFormation and AWS SAM types (e.g.,
+// "AWS::EC2::Instance") under SOURCE_FORMAT_CLOUDFORMATION, from the table in
+// pkg/cfnparse that the CloudFormation parser maps resources with.
 package typeregistry
 
 import (
@@ -16,6 +20,8 @@ import (
 
 	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
+
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
 )
 
 // defaultTTL is the caching hint applied to every Resolve() response.
@@ -85,11 +91,12 @@ func TerraformMappings() map[string]string {
 	}
 }
 
-// New creates a TypeRegistry pre-populated with the Terraform mappings and a
-// 24-hour default expires_at caching hint. The returned registry is safe for
-// concurrent reads after construction.
+// New creates a TypeRegistry pre-populated with the Terraform and CloudFormation
+// mappings and a 24-hour default expires_at caching hint. The returned registry
+// is safe for concurrent reads after construction.
 func New() *pluginsdk.TypeRegistry {
 	registry := pluginsdk.NewTypeRegistry(pluginsdk.WithDefaultTTL(defaultTTL))
 	registry.RegisterMappings(pbc.SourceFormat_SOURCE_FORMAT_TERRAFORM, TerraformMappings())
+	registry.RegisterMappings(pbc.SourceFormat_SOURCE_FORMAT_CLOUDFORMATION, cfnparse.CloudFormationMappings())
 	return registry
 }

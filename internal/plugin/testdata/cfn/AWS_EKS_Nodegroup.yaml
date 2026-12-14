@@ -1,0 +1,9 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Resources:
+  Primary:
+    Type: AWS::EKS::Nodegroup
+    Properties:
+      InstanceTypes:
+        - t3.micro
+      ScalingConfig:
+        DesiredSize: 2

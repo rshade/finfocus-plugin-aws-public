@@ -9,14 +9,17 @@ import (
 
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
 	"github.com/rshade/finfocus-plugin-aws-public/pkg/typeregistry"
 )
 
-// TestNew_RegistersAllTerraformMappings verifies that New registers every entry
-// in TerraformMappings, so no mapping is silently dropped at construction.
-func TestNew_RegistersAllTerraformMappings(t *testing.T) {
+// TestNew_RegistersAllMappings verifies that New registers every entry in
+// TerraformMappings and CloudFormationMappings, so no mapping is silently
+// dropped at construction.
+func TestNew_RegistersAllMappings(t *testing.T) {
 	registry := typeregistry.New()
-	assert.Equal(t, len(typeregistry.TerraformMappings()), registry.Len())
+	expected := len(typeregistry.TerraformMappings()) + len(cfnparse.CloudFormationMappings())
+	assert.Equal(t, expected, registry.Len())
 }
 
 // TestResolve_KnownTypes verifies that each Terraform type in TerraformMappings
@@ -114,4 +117,27 @@ func TestResolve_SetsExpiresAt(t *testing.T) {
 	require.NotNil(t, expiresAt)
 	assert.False(t, expiresAt.AsTime().Before(before.Add(24*time.Hour)))
 	assert.False(t, expiresAt.AsTime().After(after.Add(24*time.Hour)))
+}
+
+// TestResolve_CloudFormationKnownTypes verifies that every CloudFormation and
+// AWS SAM mapping registered via cfnparse.CloudFormationMappings resolves under
+// SOURCE_FORMAT_CLOUDFORMATION, and unknown types are omitted.
+func TestResolve_CloudFormationKnownTypes(t *testing.T) {
+	registry := typeregistry.New()
+
+	for cfnType, expectedToken := range cfnparse.CloudFormationMappings() {
+		t.Run(cfnType, func(t *testing.T) {
+			resp := registry.Resolve(&pbc.ResolveResourceTypesRequest{
+				SourceFormat: pbc.SourceFormat_SOURCE_FORMAT_CLOUDFORMATION,
+				SourceTypes:  []string{cfnType, "AWS::DoesNotExist::Thing"},
+			})
+
+			require.Len(t, resp.GetMappings(), 1)
+			mapping := resp.GetMappings()[cfnType]
+			require.NotNil(t, mapping)
+			assert.Equal(t, expectedToken, mapping.GetPulumiToken())
+			assert.True(t, mapping.GetSupported())
+			assert.NotContains(t, resp.GetMappings(), "AWS::DoesNotExist::Thing")
+		})
+	}
 }

@@ -79,6 +79,7 @@ This plugin provides basic actual cost estimation based on resource runtime and 
 
 - **gRPC Protocol**: Implements `CostSourceService` from `finfocus.v1` proto
 - **Terraform Support**: Translates Terraform resource types (e.g., `aws_instance`) into Pulumi type tokens via the `ResolveResourceTypes` RPC, enabling `finfocus cost projected --terraform-state`. Names from that conversion (`memorySize`, `billingMode`, `loadBalancerType`, `nodeType`, `storageClass`) are accepted. SKU may be omitted for S3, Lambda, DynamoDB, ElastiCache, EFS, load balancers, NAT Gateway, and CloudWatch.
+- **CloudFormation & SAM Support**: Implements `CostParseService/Parse` (`format: "cfn"`) for CloudFormation YAML/JSON templates and SAM resources (`AWS::Serverless::Function`, `AWS::Serverless::SimpleTable`), registers `SOURCE_FORMAT_CLOUDFORMATION` type mappings via `ResolveResourceTypes`, and exposes the standalone `pkg/cfnparse` library.
 - **Region-Specific Binaries**: One binary per AWS region with embedded pricing
 - **Carbon Footprint Estimation**: EC2 instances include gCO2e metrics using CCF methodology
 - **Thread-Safe**: Concurrent RPC calls are handled safely
@@ -1076,6 +1077,8 @@ make lint
 ├── cmd/
 │   └── finfocus-plugin-aws-public/    # CLI entrypoint
 │       └── main.go
+├── pkg/
+│   └── cfnparse/              # Standalone CloudFormation & SAM YAML/JSON parser
 ├── internal/
 │   ├── plugin/
 │   │   ├── plugin.go          # Plugin interface implementation

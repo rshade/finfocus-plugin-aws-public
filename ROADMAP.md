@@ -13,7 +13,13 @@ security overhead of cloud credentials.
 - **[In Progress] Build Infrastructure:**
   - [ ] #287 Consolidate region mappings to `regions.yaml` as single source
     of truth, eliminating hardcoded duplicates in shell scripts [M]
+  - [ ] #524 Build release regions in a per-region matrix and publish from
+    one job; unblocked now that #523 has shipped the pull request matrix [M]
 - **[Ready] Router Hardening:**
+  - [ ] #536 Concurrent cold starts that share one HOME race on the region
+    binary download and return partial or zero totals; write downloads
+    atomically or lock per region. Fix before #351, which would turn the
+    partial writes into checksum failures [M]
   - [ ] #351 Re-enable strict checksum verification for region binary
     downloads [S]
     - Unblocked: v0.1.9 `checksums.txt` is clean (66 entries, no `./`
@@ -33,6 +39,11 @@ security overhead of cloud credentials.
 - **[Planned] Recommendations & Planning:**
   - [ ] #392 Opt-in cross-region cost and carbon comparison via
     region-migration recommendations [L]
+- **[Planned] Policy Source:**
+  - [ ] #538 Optional extended-support policy rule served through
+    `PolicySourceService`, off by default. Blocked until
+    rshade/finfocus-spec#707 (closed 2026-12-14) is in a finfocus-spec
+    release and the pin here moves past v0.8.0 [M]
 - **[Planned] Pricing Data Trust:**
   - [ ] #391 Pricing drift report comparing each release's pricing data with
     the previous release [L]
@@ -81,125 +92,48 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
-- [x] #513 `recommendations`: version upgrade advice shows the AWS support
-  deadline and the monthly extended-support fee avoided for covered RDS,
-  Aurora, ElastiCache, and EKS versions. The window defaults to 90 days. [M]
-- [x] #512 `pricing`: projected and estimate responses include support
-  phases and monthly prices for covered RDS, Aurora, ElastiCache, and EKS
-  versions. Embedded AWS calendars select the current support rate. [L]
-- [x] #526 `deps`: upgraded to finfocus-spec v0.8.0 and Connect v2. The
-  router forwards the child’s gRPC code, message, and error details. [S]
-- [x] #523 `ci`: pull request region builds run one job per region,
-  read from `regions.yaml`, behind a single `Build` check. The check
-  passes about 5 minutes after a push instead of 31 to 39, and a new
-  push cancels the older run for that pull request. [M]
-- [x] #511 `plugin`: RDS engines with an edition (`oracle-ee`,
-  `sqlserver-se`, `db2-se`, the `-cdb` variants) are priced as that engine
-  and edition instead of MySQL. A declared `licenseModel` selects the
-  license model (Oracle Standard Two BYOL or License included), and an
-  unknown value gets a warning. SQL Server on unbundled classes (m7i, r7i,
-  and later) now includes its license from the RDS license fee offer, with
-  `cost_breakdown.license`. [L]
-- [x] #510 `plugin`: RDS and ElastiCache extended support fees are priced
-  when `support_type=extended` (RDS per vCPU-hour by engine major version,
-  ElastiCache Redis per node-hour), for years 1-2 or 3, with a
-  `cost_breakdown`. `GetPricingSpec` for RDS now finds real rates by
-  resolving the engine like `GetProjectedCost`. [M]
-- [x] #514 `pricing`: io2 and io2a EBS storage is priced. AWS lists their
-  unit as `GB-month` instead of `GB-Mo`, so they were dropped and io2
-  volumes returned no estimate. [S]
-- [x] #515 `build`: `make build-region` and `make build-all-regions` stop on
-  an unknown region instead of building fallback pricing under the region's
-  name, and `scripts/region-tag.sh` is executable. [S]
-- [x] #502 `plugin`: `Name()` and `GetPluginInfo` report the registry name
-  `aws-public` from the region binaries and the router, so routing rules and
-  `--adapter` written as `aws-public` match. Binary names are unchanged. [S]
-- [x] #493 `pricing`: S3 storage is indexed by API class (`STANDARD` and
-  the rest). DynamoDB storage keeps the Standard table class. A bucket
-  with no size is usage-based instead of a 1 GB default. Other
-  `aws:s3/*` types are not priced as buckets. [M]
-- [x] #492 `plugin`: an ASG with no instance type of its own is priced
-  from `ref.launchTemplate.sku` or `ref.launchConfiguration.sku` when
-  the referenced type matches. [S]
-- [x] #491 `plugin`: only `aws:eks/cluster:Cluster` pays the control-plane
-  fee. Add-ons and the other free EKS types are $0. A managed node
-  group is priced from its instances. Capabilities stay unsupported. [M]
-- [x] #490 `pricing`: EC2 index keeps the On-Demand license-included SKU
-  when Capacity Block or Windows license variants share a key. [M]
-- [x] #484 `recommendations`: recommendation ids are stable name-based
-  UUIDs, and `excluded_recommendation_ids` is honored even when
-  `include_dismissed` is set. The router forwards that list,
-  `include_dismissed`, and `projection_period` to each child. [M]
-- [x] #480 `plugin`: `GetPricingSpec` validation failures log `resource_type`
-  and `service_type`, matching `GetProjectedCost`. [S]
-- [x] #390 `pricing`: embedded Price List `publicationDate` and `version` are
-  returned as `pricing_as_of` and `pricing_version` on projected cost and
-  pricing spec responses, and as `pricing_as_of` plus
-  `pricing_version.<service>` on `GetPluginInfo`. Fallback builds also set
-  `pricing_source=fallback`. [M]
-- [x] #477 `plugin`: Elastic IPs (`aws:ec2/eip:Eip`) priced hourly from the
-  AmazonVPC public IPv4 rates instead of failing with `resource.sku is
-  required`; `eipAssociation` is zero-cost; Terraform `aws_eip` and
-  `aws_eip_association` map to them. [M]
-- [x] #475 `plugin`: internet gateways, route tables, route table
-  associations, and routes return $0 instead of `resource.sku is required`
-  (Terraform mappings included). Failed `GetProjectedCost` log lines now carry
-  `resource_type` and `service_type`. Elastic IPs are not zero-cost and are
-  not covered. [S]
-- [x] #472 `router`: `Supports` declines an AWS resource with no region
-  instead of returning `InvalidArgument`, and child errors keep their gRPC
-  status (a missing SKU no longer reaches the host as `Unknown`). [S]
-- [x] #395 `recommendations`: static ElastiCache (generation upgrade, Graviton,
-  Redis to Valkey), Lambda arm64, and NAT Gateway S3/DynamoDB gateway endpoint
-  recommendations, priced from embedded rates and descriptor tags. [M]
-- [x] #455 `plugin`: Graviton recommendations are skipped for Windows
-  instances, and EC2 recommendations are priced with the instance's own OS
-  and tenancy. [M]
-- [x] #393 `plugin`: ECS Fargate services (`aws:ecs/service:Service`) priced
-  per task from vCPU, memory, ephemeral storage above 20 GiB, the Windows
-  license fee, and `desired_count`; arm64 uses the Graviton rates. EC2 and
-  EXTERNAL launch types return $0. ECS clusters and task definitions are
-  zero-cost. Carbon is not estimated. [L]
-- [x] #409 `plugin`: EKS Fargate pods (`aws:eks/fargate:Pod`) priced by
-  requested vCPU and GiB from the AmazonECS Price List offer.
-  `Client.FargateOnDemandRates` is shared with the ECS Fargate
-  estimator (#393). [M]
-- [x] #394 `plugin`: Amazon EFS cost estimator for
-  `aws:efs/fileSystem:FileSystem` (storage per class, provisioned and
-  elastic throughput, CCF carbon). Mount targets and access points are
-  zero-cost. [M]
-- [x] #388 `plugin`: Terraform attribute names and optional SKUs price the
-  mapped Terraform types (S3, Lambda, DynamoDB, ElastiCache, load
-  balancers, NAT Gateway, CloudWatch). Gateway Load Balancers and
-  CloudWatch metric alarms return $0 with an unsupported billing detail. [L]
-- [x] #415 `plugin`: `ResourceDescriptor.attributes` are read before tags
-  on GetProjectedCost, GetPricingSpec, GetActualCost, and EstimateCost.
-  Attribute values stay out of logs. [L]
-- [x] #437 `router`: a non-AWS provider is declined before a region is
-  resolved or a child is launched. `Supports` returns `supported=false`. [S]
-- [x] `plugin`: finfocus-spec v0.7.6; `GetPluginInfo` now advertises the
-  environment variables each binary reads as `PluginSetting` entries
-  (`internal/pluginsettings`). [S]
-- [x] #428 `plugin`: RDS storage priced from Pulumi `storageType`,
-  `allocatedStorage`, and `multiAz` inputs. [S]
-- [x] `deps`: finfocus-spec v0.7.5; handler gRPC status codes now reach
-  the host instead of `Internal`. [S]
-- [x] `plugin`: finfocus-spec v0.7.4; `GetActualCost` reads `resource`
-  when the host sets it. [S]
-- [x] #404 `plugin`: dropped the hand-built legacy capability metadata;
-  finfocus-spec v0.7.3 fills in `supports_*` from the explicit list. [S]
-- [x] `plugin`: removed the `PULUMICOST_*` environment variable fallbacks
-  (breaking) and added Vale prose linting, commitlint, and govulncheck to CI
-  (PR #411). [M]
-- [x] `deps`: finfocus-spec v0.7.3 with `ResourceDescriptor.attributes`
-  (PR #414). [S]
+- [x] `plugin`: CloudFormation and SAM templates parsed into resources for pricing. [L]
+- [x] #513 `recommendations`: version upgrades suggested before extended-support fees. Closed 2026-12-06. [M]
+- [x] #512 `pricing`: support lifecycle phases and prices for versioned resources. Closed 2026-12-06. [L]
+- [x] #526 `deps`: finfocus-spec v0.8.0; router forwards child gRPC errors. Closed 2026-12-06. [S]
+- [x] #523 `ci`: pull request region builds run as a per-region matrix. Closed 2026-12-05. [M]
+- [x] #511 `plugin`: RDS priced by engine edition and declared license model. Closed 2026-12-04. [L]
+- [x] #510 `plugin`: RDS and ElastiCache extended support fees priced. Closed 2026-12-04. [M]
+- [x] #514 `pricing`: io2 and io2a EBS storage priced. Closed 2026-12-04. [S]
+- [x] #515 `build`: an unknown region stops the build instead of using fallback. Closed 2026-12-04. [S]
+- [x] #502 `plugin`: `Name()` and `GetPluginInfo` report the registry name `aws-public`. Closed 2026-11-20. [S]
+- [x] #493 `pricing`: S3 indexed by API class; bucket size is usage-based. Closed 2026-11-20. [M]
+- [x] #492 `plugin`: ASG priced from the referenced launch template type. Closed 2026-11-20. [S]
+- [x] #491 `plugin`: only EKS clusters pay the control-plane fee; node groups priced. Closed 2026-11-20. [M]
+- [x] #490 `pricing`: EC2 index keeps the On-Demand license-included SKU. Closed 2026-11-17. [M]
+- [x] #484 `recommendations`: stable recommendation ids; excluded ids honored. Closed 2026-11-17. [M]
+- [x] #480 `plugin`: `GetPricingSpec` failure logs carry `service_type`. Closed 2026-11-17. [S]
+- [x] #390 `pricing`: Price List publication date returned as `pricing_as_of`. Closed 2026-11-17. [M]
+- [x] #477 `plugin`: Elastic IP addresses priced hourly from public IPv4 rates. Closed 2026-11-16. [M]
+- [x] #475 `plugin`: free EC2 networking resources return $0. Closed 2026-11-04. [S]
+- [x] #472 `router`: `Supports` declines an AWS resource with no region. Closed 2026-11-04. [S]
+- [x] #393 `plugin`: ECS Fargate services priced per task. Closed 2026-11-03. [L]
+- [x] #409 `plugin`: EKS Fargate pods priced by vCPU and GiB. Closed 2026-11-03. [M]
+- [x] #394 `plugin`: Amazon EFS estimator for storage, throughput, and carbon. Closed 2026-11-03. [M]
+- [x] #395 `recommendations`: ElastiCache, Lambda arm64, and NAT endpoint recommendations. Closed 2026-11-02. [M]
+- [x] #455 `plugin`: Windows EC2 priced by OS, with no Graviton advice. Closed 2026-11-02. [M]
+- [x] #388 `plugin`: Terraform attribute names and optional SKUs priced. Closed 2026-10-19. [L]
+- [x] #415 `plugin`: descriptor attributes read before tags on every RPC. Closed 2026-10-19. [L]
+- [x] #437 `router`: a non-AWS provider is declined before a child launches. Closed 2026-10-19. [S]
+- [x] #428 `plugin`: RDS storage priced from Pulumi storage inputs. Closed 2026-10-04. [S]
+- [x] #404 `plugin`: legacy capability metadata dropped for the SDK backfill. Closed 2026-10-04. [S]
+- [x] `plugin`: `GetPluginInfo` advertises settings (finfocus-spec v0.7.6). [S]
+- [x] `deps`: finfocus-spec v0.7.5; handler status codes reach the host. [S]
+- [x] `plugin`: finfocus-spec v0.7.4; `GetActualCost` reads `resource`. [S]
+- [x] `plugin`: `PULUMICOST_*` fallbacks removed (breaking); prose and vulnerability checks in CI. Closed 2026-10-04. [M]
+- [x] `deps`: finfocus-spec v0.7.3 with descriptor attributes. Closed 2026-10-04. [S]
 
 ### 2026-Q3
 
 - [x] #389 `pricing`: NAT Gateway priced from the AmazonEC2 offer. Closed 2026-09-25. [M]
 - [x] #385 `plugin`: Terraform types resolve to Pulumi tokens (#382). Closed 2026-09-24. [M]
 - [x] #295 `plugin`: ASG cost estimator for autoscaling groups. Closed 2026-09-24. [L]
-- [x] `lint`: golangci-lint v2.13.2 upgrade and goconst fixes (PR #377). [S]
+- [x] `lint`: golangci-lint v2.13.2 upgrade and `goconst` fixes. [S]
 
 ### 2026-Q1
 
@@ -243,11 +177,11 @@ security overhead of cloud credentials.
 
 ### 2025-Q4
 
-- [x] #196 `plugin`: runtime-based GetActualCost with 730-hour fallback. Closed 2025-12-31. [L]
-- [x] #198 `recommendations`: ResourceID pass-through in responses. Closed 2025-12-26. [S]
-- [x] #171 `pricing`: per-service raw JSON embedding. Closed 2025-12-21. [L]
-- [x] #170 `pricing`: per-service embedding refactor (companion issue). Closed 2025-12-21. [M]
-- [x] `plugin`: FOCUS 1.2 cost records and standardized pricing specs. [M]
+- [x] #196 Runtime-based GetActualCost with 730-hour fallback
+- [x] #198 ResourceID pass-through in recommendation responses
+- [x] #171 Per-service raw JSON embedding
+- [x] #170 Per-service embedding refactor companion issue
+- [x] FOCUS 1.2 cost records and standardized pricing specs
 
 ### Foundation
 

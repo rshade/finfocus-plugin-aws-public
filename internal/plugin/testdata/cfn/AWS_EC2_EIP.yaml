@@ -1,0 +1,6 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Resources:
+  Primary:
+    Type: AWS::EC2::EIP
+    Properties:
+      InstanceId: i-1234567890abcdef0
