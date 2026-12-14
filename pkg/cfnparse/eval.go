@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type evalKind int
@@ -54,6 +56,8 @@ type evalContext struct {
 	condStack      map[string]bool
 	rawResources   map[string]rawResource
 	depth          int
+	steps          int
+	limitErr       error
 }
 
 func newEvalContext(doc *templateDocument, multiFile bool, overrides map[string]string) *evalContext {
@@ -68,6 +72,8 @@ func newEvalContext(doc *templateDocument, multiFile bool, overrides map[string]
 		condStack:      make(map[string]bool),
 		rawResources:   doc.Resources,
 		depth:          0,
+		steps:          0,
+		limitErr:       nil,
 	}
 }
 
@@ -76,8 +82,12 @@ func (c *evalContext) evalNode(node *yaml.Node) evalResult {
 	if n == nil {
 		return resolved(nil)
 	}
-	if c.depth >= MaxNestingDepth {
+	if c.limitErr != nil || c.depth >= MaxNestingDepth {
 		return unknownResult()
+	}
+	c.steps++
+	if c.steps > MaxEvalSteps {
+		return c.exceedLimit("intrinsic evaluation exceeds maximum %d steps", MaxEvalSteps)
 	}
 	c.depth++
 	defer func() { c.depth-- }()
@@ -243,6 +253,26 @@ func (c *evalContext) evalLongIntrinsic(key string, val *yaml.Node) evalResult {
 	}
 }
 
+// exceedLimit records the first evaluation limit the template breaks and
+// returns an unknown result, so evaluation stops early and the parser can
+// reject the template with InvalidArgument.
+func (c *evalContext) exceedLimit(format string, args ...any) evalResult {
+	if c.limitErr == nil {
+		c.limitErr = status.Errorf(codes.InvalidArgument, "%s: %s", c.filePath, fmt.Sprintf(format, args...))
+	}
+	return unknownResult()
+}
+
+// stringTooLong reports whether an evaluated string of n bytes would exceed the
+// raw input cap. A longer string can only come from repeating a value.
+func (c *evalContext) stringTooLong(n int) bool {
+	if int64(n) <= DefaultMaxInputBytes {
+		return false
+	}
+	c.exceedLimit("evaluated string exceeds maximum %d bytes", DefaultMaxInputBytes)
+	return true
+}
+
 func (c *evalContext) evalRef(name string) evalResult {
 	if name == pseudoNoValue {
 		return noValueResult()
@@ -319,11 +349,12 @@ func (c *evalContext) evalJoin(arg *yaml.Node) evalResult {
 	if !sliceOK {
 		return unknownResult()
 	}
-	return joinAnySlice(sep, sliceVal)
+	return c.joinAnySlice(sep, sliceVal)
 }
 
 func (c *evalContext) joinSequenceNodes(sep string, nodes []*yaml.Node) evalResult {
 	parts := make([]string, 0, len(nodes))
+	total := 0
 	for _, elem := range nodes {
 		res := c.evalNode(elem)
 		if res.kind == evalNoValue {
@@ -336,16 +367,25 @@ func (c *evalContext) joinSequenceNodes(sep string, nodes []*yaml.Node) evalResu
 		if !sOK {
 			return unknownResult()
 		}
+		total += len(s) + len(sep)
+		if c.stringTooLong(total) {
+			return unknownResult()
+		}
 		parts = append(parts, s)
 	}
 	return resolved(strings.Join(parts, sep))
 }
 
-func joinAnySlice(sep string, sliceVal []any) evalResult {
+func (c *evalContext) joinAnySlice(sep string, sliceVal []any) evalResult {
 	parts := make([]string, 0, len(sliceVal))
+	total := 0
 	for _, item := range sliceVal {
 		s, sOK := valueToScalarString(item)
 		if !sOK {
+			return unknownResult()
+		}
+		total += len(s) + len(sep)
+		if c.stringTooLong(total) {
 			return unknownResult()
 		}
 		parts = append(parts, s)
@@ -430,6 +470,9 @@ func (c *evalContext) evalBase64(arg *yaml.Node) evalResult {
 	if !ok {
 		return unknownResult()
 	}
+	if c.stringTooLong(base64.StdEncoding.EncodedLen(len(str))) {
+		return unknownResult()
+	}
 	return resolved(base64.StdEncoding.EncodeToString([]byte(str)))
 }
 
@@ -491,39 +534,41 @@ func (c *evalContext) interpolateSub(tmpl string, localVars map[string]string) e
 			return resolved(b.String())
 		}
 		b.WriteString(rest[:openIdx])
-		afterOpen := rest[openIdx+subArgCount:]
-		expr, remaining, found := strings.Cut(afterOpen, "}")
+		expr, remaining, found := strings.Cut(rest[openIdx+subArgCount:], "}")
 		if !found {
 			return unknownResult()
 		}
 		rest = remaining
 
-		if strings.HasPrefix(expr, "!") {
-			b.WriteString("${")
-			b.WriteString(expr[1:])
-			b.WriteByte('}')
-			continue
-		}
-		if localVars["\x00unknown:"+expr] == "1" {
+		val, ok := c.subExprValue(expr, localVars)
+		if !ok || c.stringTooLong(b.Len()+len(val)) {
 			return unknownResult()
 		}
-		if val, ok := localVars[expr]; ok {
-			b.WriteString(val)
-			continue
-		}
-		if strings.Contains(expr, ".") {
-			return unknownResult()
-		}
-		res := c.evalRef(expr)
-		if res.kind != evalResolved {
-			return unknownResult()
-		}
-		s, ok := valueToScalarString(res.value)
-		if !ok {
-			return unknownResult()
-		}
-		b.WriteString(s)
+		b.WriteString(val)
 	}
+}
+
+// subExprValue resolves one ${...} expression of Fn::Sub: a ${!Literal}
+// escape, a local variable, or a parameter or pseudo-parameter reference.
+// Attribute references (${Resource.Attr}) and unresolved values report false.
+func (c *evalContext) subExprValue(expr string, localVars map[string]string) (string, bool) {
+	if literal, isEscape := strings.CutPrefix(expr, "!"); isEscape {
+		return "${" + literal + "}", true
+	}
+	if localVars["\x00unknown:"+expr] == "1" {
+		return "", false
+	}
+	if val, ok := localVars[expr]; ok {
+		return val, true
+	}
+	if strings.Contains(expr, ".") {
+		return "", false
+	}
+	res := c.evalRef(expr)
+	if res.kind != evalResolved {
+		return "", false
+	}
+	return valueToScalarString(res.value)
 }
 
 func isPlainSeqTag(tag string) bool {

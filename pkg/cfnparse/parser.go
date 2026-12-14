@@ -59,6 +59,9 @@ func Parse(ctx context.Context, req *pbc.ParseRequest) (*pbc.ParseResponse, erro
 			params[pseudoRegion],
 			resp,
 		)
+		if evalCtx.limitErr != nil {
+			return nil, evalCtx.limitErr
+		}
 		if evalErr != nil {
 			return nil, evalErr
 		}

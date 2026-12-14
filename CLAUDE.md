@@ -201,6 +201,13 @@ IAM, and zero-cost types; regional classification only decides whether
 `AWS::Region` is required. The router declines a descriptor with no region,
 so leaving it off global types would price them on a regional binary but not
 through the router (`TestCostParse_RouterPlacesGlobalAndZeroCostResources`).
+Intrinsic evaluation is bounded per template by `MaxEvalSteps`, and any
+string it builds by the 1 MiB input cap; a breach is `InvalidArgument`.
+References re-evaluate their targets, so without these a few-kilobyte
+template of chained `Ref`, `Fn::Sub`, or `Fn::FindInMap` values runs in
+exponential time. A fan-out test must stay shallower than
+`MaxNestingDepth`, or the depth cap short-circuits it and the test
+passes without the bound (`TestSafety_IntrinsicFanOutIsBounded`).
 
 ### GetProjectedCostResponse (Proto Output)
 

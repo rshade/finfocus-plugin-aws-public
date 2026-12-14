@@ -1,6 +1,7 @@
 package cfnparse_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -61,6 +62,84 @@ func TestSafety_YAMLAliasBombAndDepth(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 	assert.Contains(t, err.Error(), "bomb.yaml")
+}
+
+// TestSafety_IntrinsicFanOutIsBounded verifies that references which fan out
+// cannot make evaluation take exponential time.
+//
+// Each level of a chain refers to the previous level several times, so
+// evaluating the last level without a bound costs 2^levels steps or more from
+// a template of a few kilobytes. The chains stay shallower than
+// MaxNestingDepth, which would otherwise cut them short. The Fn::If chain
+// evaluates a whole list and keeps one element, so its result stays one
+// character long and only a step budget stops it. The parser must reject
+// each template with InvalidArgument naming the file.
+func TestSafety_IntrinsicFanOutIsBounded(t *testing.T) {
+	paramChain := func(levels int, expr string) string {
+		var b strings.Builder
+		b.WriteString("Parameters:\n  P0:\n    Type: String\n    Default: x\n")
+		for i := 1; i <= levels; i++ {
+			fmt.Fprintf(&b, "  P%d:\n    Type: String\n    Default: %s\n", i, fmt.Sprintf(expr, i-1))
+		}
+		b.WriteString("Resources:\n  Web:\n    Type: AWS::EC2::Instance\n    Properties:\n")
+		fmt.Fprintf(&b, "      InstanceType: !Ref P%d\n", levels)
+		return b.String()
+	}
+
+	const mappingLevels = 30
+	var mapping strings.Builder
+	mapping.WriteString("Mappings:\n  M:\n    K:\n      V0: x\n")
+	for i := 1; i <= mappingLevels; i++ {
+		fmt.Fprintf(&mapping,
+			"      V%d: !Join [\"\", [!FindInMap [M, K, V%d], !FindInMap [M, K, V%d]]]\n", i, i-1, i-1)
+	}
+	fmt.Fprintf(
+		&mapping,
+		"Resources:\n  Web:\n    Type: AWS::EC2::Instance\n    Properties:\n      InstanceType: !FindInMap [M, K, V%d]\n",
+		mappingLevels,
+	)
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "parameter defaults via Fn::Join", body: paramChain(30, `!Join ["", [!Ref P%[1]d, !Ref P%[1]d]]`)},
+		{name: "parameter defaults via Fn::Sub", body: paramChain(30, `!Sub "${P%[1]d}${P%[1]d}"`)},
+		{
+			name: "constant-size result via Fn::If and Fn::Select",
+			body: "Conditions:\n  Always: !Equals [a, a]\n" + paramChain(14,
+				`!Select [0, !If [Always, [!Ref P%[1]d, !Ref P%[1]d, !Ref P%[1]d, !Ref P%[1]d], [x]]]`),
+		},
+		{name: "mapping values via Fn::FindInMap", body: mapping.String()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := cfnparse.Parse(t.Context(), contentReq("fanout.yaml", tt.body, regionOpts("us-east-1")))
+			require.Error(t, err)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			assert.Contains(t, err.Error(), "fanout.yaml")
+			assert.Contains(t, err.Error(), "exceeds maximum")
+		})
+	}
+}
+
+// TestSafety_EvaluatedStringIsBounded verifies that an intrinsic cannot build
+// a string larger than the raw input cap.
+//
+// A string longer than the whole template can only come from repeating a
+// value, so Fn::Join over a large default is rejected with InvalidArgument
+// before the doubled string is allocated, even though it takes few steps.
+func TestSafety_EvaluatedStringIsBounded(t *testing.T) {
+	big := strings.Repeat("a", 700_000)
+	body := "Parameters:\n  P0:\n    Type: String\n    Default: " + big + "\n" +
+		"  P1:\n    Type: String\n    Default: !Join [\"\", [!Ref P0, !Ref P0]]\n" +
+		"Resources:\n  Web:\n    Type: AWS::EC2::Instance\n    Properties:\n      InstanceType: !Ref P1\n"
+
+	_, err := cfnparse.Parse(t.Context(), contentReq("bigjoin.yaml", body, regionOpts("us-east-1")))
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Contains(t, err.Error(), "bigjoin.yaml")
+	assert.Contains(t, err.Error(), "bytes")
 }
 
 func TestSafety_OversizedInputRejected(t *testing.T) {

@@ -27,6 +27,11 @@ const (
 
 	// MaxAliasExpansions caps YAML alias dereferences per template document.
 	MaxAliasExpansions = 10000
+
+	// MaxEvalSteps caps intrinsic evaluation steps per template document.
+	// References re-evaluate their targets, so a chain that refers to each
+	// previous level twice would otherwise cost 2^levels steps.
+	MaxEvalSteps = 1000000
 )
 
 // Limits returns the parser's advertised CostParseService limits.

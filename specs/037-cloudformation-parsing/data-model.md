@@ -18,6 +18,7 @@ The CloudFormation parser (`pkg/cfnparse`) transforms untrusted YAML/JSON templa
 | `MaxNestingDepth` | `64` | Maximum YAML AST depth and recursive intrinsic depth |
 | `MaxExpandedNodes` | `100000` | Maximum YAML AST nodes visited during alias/intrinsic expansion |
 | `MaxAliasExpansions` | `10000` | Maximum YAML `*alias` dereferences per document (anti-billion-laughs guard) |
+| `MaxEvalSteps` | `1000000` | Maximum intrinsic evaluation steps per document. References re-evaluate their targets, so a chain that refers to each previous level twice would otherwise cost `2^levels` steps. Any string an intrinsic builds is also capped at `MaxInputBytes`. Either breach rejects the request with `InvalidArgument` naming the file |
 
 ### 2. `ParseOptions`
 
