@@ -225,9 +225,10 @@ func normalizeNumbers(m map[string]any) {
 }
 
 // TestMapper_RootVolumeFollowsFnIf verifies that the root EBS volume is read
-// through Fn::If on the mapping list, on an entry, and on its Ebs block, and
-// that a root volume that cannot be resolved is reported unknown instead of
-// falling back to another disk.
+// through Fn::If on the mapping list, on an entry, and on its Ebs block; that
+// a root device without an Ebs block is not priced from a data disk; and that
+// a root volume that cannot be identified, because any entry or device name
+// is unresolved, is reported unknown instead of guessed.
 func TestMapper_RootVolumeFollowsFnIf(t *testing.T) {
 	res := parseByID(t, `
 Parameters:
@@ -235,6 +236,7 @@ Parameters:
     Type: String
 Conditions:
   IsDev: !Equals [dev, dev]
+  Unset: !Equals [dev, prod]
   Unresolved: !Equals [!Ref Env, prod]
 Resources:
   EbsIf:
@@ -266,6 +268,24 @@ Resources:
           Ebs: !If [Unresolved, {VolumeSize: 100, VolumeType: gp3}, {VolumeSize: 8, VolumeType: gp2}]
         - DeviceName: /dev/sdf
           Ebs: {VolumeSize: 2000, VolumeType: st1}
+  RootNoEbs:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.micro
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: !If [Unset, {VolumeSize: 100, VolumeType: gp3}, !Ref AWS::NoValue]
+        - DeviceName: /dev/sdf
+          Ebs: {VolumeSize: 2000, VolumeType: st1}
+  UnknownBeforeRoot:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.micro
+      BlockDeviceMappings:
+        - DeviceName: !Ref Env
+          Ebs: {VolumeSize: 4000, VolumeType: st1}
+        - DeviceName: /dev/xvda
+          Ebs: {VolumeSize: 8, VolumeType: gp2}
   EntryUnknown:
     Type: AWS::EC2::Instance
     Properties:
@@ -283,7 +303,9 @@ Resources:
 	for _, id := range []string{"EbsIf", "ListIf", "EntryIf"} {
 		assert.Empty(t, res[id].GetUnknownProperties(), id)
 	}
-	for _, id := range []string{"RootUnknown", "EntryUnknown"} {
+	assert.Nil(t, root("RootNoEbs"), "a root without an Ebs block is not priced from a data disk")
+	assert.Empty(t, res["RootNoEbs"].GetUnknownProperties())
+	for _, id := range []string{"RootUnknown", "EntryUnknown", "UnknownBeforeRoot"} {
 		assert.Nil(t, root(id), id)
 		assert.Equal(t, []string{"rootBlockDevice"}, res[id].GetUnknownProperties(), id)
 	}
