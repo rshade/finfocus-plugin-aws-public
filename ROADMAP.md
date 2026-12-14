@@ -81,6 +81,10 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] `plugin`: `aws-native:` type tokens map onto their `aws:` twins, so
+  `aws-native:ec2:Instance` prices as `aws:ec2/instance:Instance`. A short
+  override list covers renamed types, and types whose inputs differ stay
+  unsupported. `aws-native:lambda:WebFunction` is a usage-based $0 row. [M]
 - [x] `plugin`: each service claims only the resource types its estimator
   prices. Other types in the EC2, EBS, RDS, Lambda, DynamoDB, ElastiCache,
   EFS, load balancer and CloudWatch modules, such as
