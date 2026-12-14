@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/rshade/finfocus-plugin-aws-public/internal/carbon"
 )
@@ -111,4 +112,47 @@ func TestAWSNativeInstance_VolumeCarbonCountsEveryMapping(t *testing.T) {
 	require.NotEmpty(t, allDisks.GetImpactMetrics())
 	require.NotEmpty(t, oneDisk.GetImpactMetrics())
 	assert.Greater(t, allDisks.GetImpactMetrics()[0].GetValue(), oneDisk.GetImpactMetrics()[0].GetValue())
+}
+
+// TestInstanceVolumes_UnknownTypeTakesDefault checks that a volume whose type
+// is Pulumi's unknown placeholder at preview is priced at the gp2 default, as
+// other unknown inputs are, instead of being looked up and dropped.
+func TestInstanceVolumes_UnknownTypeTakesDefault(t *testing.T) {
+	plugin := newAWSNativeHeuristicPlugin()
+	const gp2 = 0.10
+	instance := func(resourceType string, attrs map[string]any, tags map[string]string) float64 {
+		t.Helper()
+		structAttrs, err := structpb.NewStruct(attrs)
+		require.NoError(t, err)
+		resource := &pbc.ResourceDescriptor{
+			Provider: "aws", ResourceType: resourceType, Sku: "t3.micro", Region: "us-east-1",
+			Attributes: structAttrs, Tags: tags,
+		}
+		cost, err := plugin.GetProjectedCost(t.Context(), &pbc.GetProjectedCostRequest{Resource: resource})
+		require.NoError(t, err)
+		return cost.GetCostPerMonth()
+	}
+	bare := instance(awsNativeInstanceToken, map[string]any{"instanceType": "t3.micro"}, nil)
+
+	mapped := instance(awsNativeInstanceToken, map[string]any{
+		"instanceType": "t3.micro",
+		blockDeviceMappingsKey: []any{map[string]any{
+			"deviceName": "/dev/xvda",
+			"ebs":        map[string]any{"volumeSize": 100, "volumeType": pulumiUnknownValue},
+		}},
+	}, nil)
+	assert.InDelta(t, bare+100*gp2, mapped, 1e-9, "mapping from attributes")
+
+	tagged := instance(awsNativeInstanceToken, map[string]any{"instanceType": "t3.micro"}, map[string]string{
+		"blockDeviceMappings.0.deviceName":     "/dev/xvda",
+		"blockDeviceMappings.0.ebs.volumeSize": "100",
+		"blockDeviceMappings.0.ebs.volumeType": pulumiUnknownValue,
+	})
+	assert.InDelta(t, bare+100*gp2, tagged, 1e-9, "mapping from tags")
+
+	root := instance(classicInstanceToken, map[string]any{
+		"instanceType":    "t3.micro",
+		"rootBlockDevice": map[string]any{"volumeSize": 100, "volumeType": pulumiUnknownValue},
+	}, nil)
+	assert.InDelta(t, bare+100*gp2, root, 1e-9, "classic root volume")
 }

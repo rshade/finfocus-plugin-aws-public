@@ -327,9 +327,10 @@ func ExtractRootVolumeFromStruct(attrs *structpb.Struct, logger zerolog.Logger) 
 
 // volumeWithDefaults returns a present volume, filling a missing type with gp2
 // and a missing size with 8 GB and recording which of the two was defaulted.
+// A type still unknown at preview counts as missing.
 func volumeWithDefaults(volumeType string, sizeGB int) RootVolumeInfo {
 	vol := RootVolumeInfo{VolumeType: volumeType, SizeGB: sizeGB, Present: true}
-	if vol.VolumeType == "" {
+	if vol.VolumeType == "" || vol.VolumeType == pulumiUnknownValue {
 		vol.VolumeType = defaultRootVolumeType
 		vol.TypeDefaulted = true
 	}
