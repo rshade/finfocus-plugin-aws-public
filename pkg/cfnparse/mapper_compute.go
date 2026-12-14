@@ -92,8 +92,9 @@ func extractEC2RootBlockDevice(props *yaml.Node, b *attrBuilder) {
 }
 
 // selectRootEBSNode returns the Ebs block of the root device (/dev/xvda or
-// /dev/sda1), or of the first entry with one when no root device is named. A
-// named root without an Ebs block returns nil: the volume comes from the AMI
+// /dev/sda1), or of the first entry with one when no root device is named.
+// When several entries name a root device, the first with an Ebs block wins.
+// A named root without an Ebs block returns nil: the volume comes from the AMI
 // or instance store, not from another disk. It reports unknown when any
 // entry or device name cannot be resolved, since that entry might be the
 // root, or when the block that would be chosen cannot be resolved.
@@ -115,10 +116,12 @@ func selectRootEBSNode(seq *yaml.Node, ctx *evalContext) (*yaml.Node, bool) {
 		isRoot := devKind == evalResolved && (dev == rootDeviceXVDA || dev == rootDeviceSDA1)
 		ebs, ebsKind := ctx.selectBlock(findMappingValue(entry, "Ebs"))
 		switch {
-		case isRoot && !rootSeen:
+		case isRoot:
 			rootSeen = true
-			rootEBS = ebs
 			uncertain = uncertain || ebsKind == evalUnknown
+			if rootEBS == nil && ebsKind == evalResolved {
+				rootEBS = ebs
+			}
 		case firstEBS == nil && !firstUncertain && ebsKind == evalResolved:
 			firstEBS = ebs
 		case firstEBS == nil && ebsKind == evalUnknown:

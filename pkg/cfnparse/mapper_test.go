@@ -286,6 +286,41 @@ Resources:
           Ebs: {VolumeSize: 4000, VolumeType: st1}
         - DeviceName: /dev/xvda
           Ebs: {VolumeSize: 8, VolumeType: gp2}
+  SecondRoot:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.micro
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: !Ref AWS::NoValue
+        - DeviceName: /dev/sda1
+          Ebs: {VolumeSize: 40, VolumeType: gp3}
+  SecondRootUnknown:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.micro
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: !Ref AWS::NoValue
+        - DeviceName: /dev/sda1
+          Ebs: !If [Unresolved, {VolumeSize: 100, VolumeType: gp3}, {VolumeSize: 8, VolumeType: gp2}]
+  UnknownAfterRoot:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.micro
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: {VolumeSize: 8, VolumeType: gp2}
+        - DeviceName: !Ref Env
+          Ebs: {VolumeSize: 4000, VolumeType: st1}
+  EntryUnknownAfterRoot:
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.micro
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: {VolumeSize: 8, VolumeType: gp2}
+        - !If [Unresolved, {DeviceName: /dev/sda1, Ebs: {VolumeSize: 100, VolumeType: gp3}}, !Ref AWS::NoValue]
   EntryUnknown:
     Type: AWS::EC2::Instance
     Properties:
@@ -305,7 +340,10 @@ Resources:
 	}
 	assert.Nil(t, root("RootNoEbs"), "a root without an Ebs block is not priced from a data disk")
 	assert.Empty(t, res["RootNoEbs"].GetUnknownProperties())
-	for _, id := range []string{"RootUnknown", "EntryUnknown", "UnknownBeforeRoot"} {
+	assert.Equal(t, map[string]any{"volumeSize": int64(40), "volumeType": "gp3"}, root("SecondRoot"))
+	for _, id := range []string{
+		"RootUnknown", "EntryUnknown", "UnknownBeforeRoot", "SecondRootUnknown", "UnknownAfterRoot", "EntryUnknownAfterRoot",
+	} {
 		assert.Nil(t, root(id), id)
 		assert.Equal(t, []string{"rootBlockDevice"}, res[id].GetUnknownProperties(), id)
 	}
