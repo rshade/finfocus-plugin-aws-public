@@ -39,6 +39,8 @@ reviews:
     - '!**/build/**'
     - '!**/.git/**'
     - '!**/.specify/**'
+    - '!**/.agents/**'  # Spec Kit skills generated for the codex and agy integrations
+    - '!**/skills/speckit-*/**'  # Spec Kit skills under any other agent directory
     - '!**/.claude/**'
     - '!**/.gemini/**'
     - '!**/.opencode/**' # Exclude .opencode directory as requested
