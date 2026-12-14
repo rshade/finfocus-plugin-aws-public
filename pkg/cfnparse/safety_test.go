@@ -135,30 +135,57 @@ func TestSafety_RepeatedReferencesEvaluateOnce(t *testing.T) {
 	assert.Equal(t, "x", resp.GetResources()[0].GetResource().GetSku())
 }
 
-// TestSafety_SharedListsAreCharged verifies that reusing a cached list is
-// charged its expanded size.
-//
-// Each parameter default is a list of two references to the previous one, so
-// the last default nests the first 2^levels times while each level costs a
-// few evaluation steps. Converting it into attributes would walk every leaf,
-// so the parser must reject it before that walk.
-func TestSafety_SharedListsAreCharged(t *testing.T) {
+// sharedChain builds parameter defaults where each level holds two references
+// to the previous one in the given shape, so the last level nests the first
+// 2^levels times while each level costs a few evaluation steps.
+func sharedChain(levels int, shape string) string {
 	var b strings.Builder
 	b.WriteString("Parameters:\n  P0: {Type: String, Default: x}\n")
-	const levels = 26
 	for i := 1; i <= levels; i++ {
-		fmt.Fprintf(&b, "  P%d: {Type: String, Default: [!Ref P%d, !Ref P%d]}\n", i, i-1, i-1)
+		fmt.Fprintf(&b, "  P%d: {Type: String, Default: %s}\n", i, fmt.Sprintf(shape, i-1))
 	}
 	fmt.Fprintf(
 		&b,
 		"Resources:\n  S:\n    Type: AWS::S3::Bucket\n    Properties:\n      StorageClass: !Ref P%d\n",
 		levels,
 	)
+	return b.String()
+}
 
-	_, err := cfnparse.Parse(t.Context(), contentReq("shared.yaml", b.String(), regionOpts("us-east-1")))
-	require.Error(t, err)
-	assert.Equal(t, codes.InvalidArgument, status.Code(err))
-	assert.Contains(t, err.Error(), "shared.yaml: intrinsic evaluation output exceeds maximum")
+// TestSafety_SharedListsAreCharged verifies that reusing a cached list or
+// mapping is charged its expanded size, entries and leaf bytes alike.
+//
+// Nested lists or mappings of references would make converting the value
+// into attributes walk 2^levels leaves. A list of long strings reused a few
+// times stays small in entries but large in bytes. The parser must reject
+// each before the walk.
+func TestSafety_SharedListsAreCharged(t *testing.T) {
+	var long strings.Builder
+	long.WriteString("Parameters:\n  L:\n    Type: String\n    Default:\n")
+	for range 40 {
+		long.WriteString("      - " + strings.Repeat("a", 20_000) + "\n")
+	}
+	long.WriteString("Resources:\n  S:\n    Type: AWS::S3::Bucket\n    Properties:\n      StorageClass:\n")
+	for range 25 {
+		long.WriteString("        - !Ref L\n")
+	}
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "nested lists", body: sharedChain(26, "[!Ref P%[1]d, !Ref P%[1]d]")},
+		{name: "nested mappings", body: sharedChain(26, "{a: !Ref P%[1]d, b: !Ref P%[1]d}")},
+		{name: "long strings reused", body: long.String()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := cfnparse.Parse(t.Context(), contentReq("shared.yaml", tt.body, regionOpts("us-east-1")))
+			require.Error(t, err)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			assert.Contains(t, err.Error(), "shared.yaml: intrinsic evaluation output exceeds maximum")
+		})
+	}
 }
 
 // TestSafety_EvaluatedBytesAreBounded verifies that the bytes intrinsic
