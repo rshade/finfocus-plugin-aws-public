@@ -121,39 +121,36 @@ func TestAWSNativeHeuristic_PricesLikeClassicTwin(t *testing.T) {
 }
 
 // TestAWSNativeHeuristic_EstimateCostMatchesClassicTwin checks that EstimateCost
-// answers each native token the way it answers its classic twin, so the Pulumi
-// type parser cannot give a native token a different path. The Lambda web
-// function has no classic twin and must be refused rather than priced.
+// prices each native token like its classic twin. EstimateCost prices only EC2
+// instances and EBS volumes; every other type returns $0 on both sides, so only
+// those two can tell a missing rewrite apart. The Lambda web function has no
+// classic twin and must be refused rather than priced.
 func TestAWSNativeHeuristic_EstimateCostMatchesClassicTwin(t *testing.T) {
 	plugin := newAWSNativeHeuristicPlugin()
-	twins := []struct{ native, classic string }{
-		{"aws-native:ec2:NatGateway", "aws:ec2/natGateway:NatGateway"},
-		{"aws-native:eks:Cluster", "aws:eks/cluster:Cluster"},
-		{"aws-native:lambda:Function", "aws:lambda/function:Function"},
+	twins := []struct {
+		native, classic string
+		attrs           map[string]any
+	}{
+		{"aws-native:ec2:Instance", "aws:ec2/instance:Instance", map[string]any{"instanceType": "t3.micro"}},
+		{"aws-native:ec2:Volume", "aws:ebs/volume:Volume", map[string]any{"volumeType": "gp3", "size": 100}},
 	}
 	for _, tc := range twins {
 		t.Run(tc.native, func(t *testing.T) {
-			classic, err := plugin.EstimateCost(t.Context(), &pbc.EstimateCostRequest{ResourceType: tc.classic})
+			attrs, err := structpb.NewStruct(tc.attrs)
 			require.NoError(t, err)
-			native, err := plugin.EstimateCost(t.Context(), &pbc.EstimateCostRequest{ResourceType: tc.native})
+			classic, err := plugin.EstimateCost(t.Context(),
+				&pbc.EstimateCostRequest{ResourceType: tc.classic, Attributes: attrs})
+			require.NoError(t, err)
+			require.Positive(t, classic.GetCostMonthly(), "guard: classic twin %s must price above zero", tc.classic)
+			native, err := plugin.EstimateCost(t.Context(),
+				&pbc.EstimateCostRequest{ResourceType: tc.native, Attributes: attrs})
 			require.NoError(t, err)
 			assert.InDelta(t, classic.GetCostMonthly(), native.GetCostMonthly(), 1e-9)
 			assert.Equal(t, classic.GetCurrency(), native.GetCurrency())
 		})
 	}
 
-	volume, err := structpb.NewStruct(map[string]any{"volumeType": "gp3", "size": 100})
-	require.NoError(t, err)
-	classicVolume, err := plugin.EstimateCost(t.Context(),
-		&pbc.EstimateCostRequest{ResourceType: "aws:ebs/volume:Volume", Attributes: volume})
-	require.NoError(t, err)
-	require.Positive(t, classicVolume.GetCostMonthly())
-	nativeVolume, err := plugin.EstimateCost(t.Context(),
-		&pbc.EstimateCostRequest{ResourceType: "aws-native:ec2:Volume", Attributes: volume})
-	require.NoError(t, err)
-	assert.InDelta(t, classicVolume.GetCostMonthly(), nativeVolume.GetCostMonthly(), 1e-9)
-
-	_, err = plugin.EstimateCost(t.Context(), &pbc.EstimateCostRequest{ResourceType: "aws-native:lambda:WebFunction"})
+	_, err := plugin.EstimateCost(t.Context(), &pbc.EstimateCostRequest{ResourceType: "aws-native:lambda:WebFunction"})
 	assert.Error(t, err, "the web function must not reach a Lambda estimator through EstimateCost")
 }
 
