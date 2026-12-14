@@ -39,15 +39,6 @@ func normalizeResourceType(resourceType string) string { //nolint:gocognit
 
 	// Pattern: aws:<service>/...:... or aws:<service>:...
 	if strings.HasPrefix(rt, "aws:") {
-		// Special case: aws:ec2/volume is EBS
-		if strings.Contains(rt, "ec2/volume") {
-			return serviceEBS
-		}
-		// NAT Gateway must be detected before generic EC2 normalization.
-		if strings.Contains(rt, "ec2/natgateway") || strings.HasPrefix(rt, "aws:natgateway") {
-			return serviceNATGW
-		}
-
 		// Elastic IPs are billed, unlike the other aws:ec2/* networking types.
 		if isElasticIPType(rt) {
 			return serviceEIP
@@ -56,11 +47,6 @@ func normalizeResourceType(resourceType string) string { //nolint:gocognit
 		// IAM resources (prefix match)
 		if strings.HasPrefix(rt, "aws:iam/") {
 			return serviceIAM
-		}
-
-		// ASG: aws:autoscaling/group:Group
-		if strings.Contains(rt, "autoscaling/group") {
-			return serviceASG
 		}
 
 		// EKS Fargate pods must be detected before the generic eks service.
@@ -114,30 +100,14 @@ func normalizeResourceType(resourceType string) string { //nolint:gocognit
 			return resourceType
 		}
 
-		parts := strings.Split(rt[4:], "/")
-		if len(parts) > 0 {
-			// Extract service from aws:<service>/...
-			svcParts := strings.Split(parts[0], ":")
-			svc := svcParts[0]
-			switch svc {
-			case serviceEC2,
-				serviceEBS,
-				serviceRDS,
-				serviceLambda,
-				serviceDynamoDB,
-				serviceNATGW,
-				serviceCloudWatch,
-				serviceElastiCache,
-				serviceEFS:
-				return svc
-			case "lb", serviceALB, serviceNLB:
-				return serviceELB
-			case "natgateway":
-				return serviceNATGW
-			}
+		if svc, ok := classicPricedService(rt); ok {
+			return svc
 		}
-		// If it's an AWS resource but we don't recognize the service canonical form,
-		// return the original string to preserve information for detectService fallback.
+		if svc, ok := legacyServiceForm(rt); ok {
+			return svc
+		}
+		// An aws: type no estimator prices keeps its original string, so detectService
+		// reports it as unsupported.
 		return resourceType
 	}
 
@@ -1424,16 +1394,10 @@ func detectService(resourceType string) string { //nolint:gocognit // one branch
 	// Fallback for legacy patterns if normalization didn't catch them
 	resourceTypeLower := strings.ToLower(resourceType)
 
-	if strings.Contains(resourceTypeLower, "ec2/instance") {
-		return serviceEC2
+	if svc, ok := classicPricedService(resourceTypeLower); ok {
+		return svc
 	}
-	if strings.Contains(resourceTypeLower, "ebs/volume") || strings.Contains(resourceTypeLower, "ec2/volume") {
-		return serviceEBS
-	}
-	if strings.Contains(resourceTypeLower, "rds/instance") {
-		return serviceRDS
-	}
-	if strings.Contains(resourceTypeLower, "ecs/service") {
+	if containsTypeToken(resourceTypeLower, "ecs/service") {
 		return serviceFargate
 	}
 	if containsTypeToken(resourceTypeLower, "eks/cluster") {
@@ -1442,28 +1406,6 @@ func detectService(resourceType string) string { //nolint:gocognit // one branch
 	if isS3BucketType(resourceTypeLower) {
 		return serviceS3
 	}
-	if strings.Contains(resourceTypeLower, "lambda/function") {
-		return serviceLambda
-	}
-	if strings.Contains(resourceTypeLower, "dynamodb/table") {
-		return serviceDynamoDB
-	}
-	if strings.Contains(resourceTypeLower, "lb/loadbalancer") ||
-		strings.Contains(resourceTypeLower, "alb/loadbalancer") ||
-		strings.Contains(resourceTypeLower, "nlb/loadbalancer") {
-		return serviceELB
-	}
-	if strings.Contains(resourceTypeLower, "ec2/natgateway") {
-		return serviceNATGW
-	}
-	if strings.Contains(resourceTypeLower, "cloudwatch/loggroup") ||
-		strings.Contains(resourceTypeLower, "cloudwatch/logstream") ||
-		strings.Contains(resourceTypeLower, "cloudwatch/metricalarm") {
-		return serviceCloudWatch
-	}
-	if strings.Contains(resourceTypeLower, "elasticache/") {
-		return serviceElastiCache
-	}
 	if strings.Contains(resourceTypeLower, "efs/filesystem:") ||
 		strings.HasSuffix(resourceTypeLower, "efs/filesystem") {
 		return serviceEFS
@@ -1471,11 +1413,31 @@ func detectService(resourceType string) string { //nolint:gocognit // one branch
 	if strings.Contains(resourceTypeLower, "iam/") {
 		return serviceIAM
 	}
-	if strings.Contains(resourceTypeLower, "autoscaling/group") {
-		return serviceASG
-	}
 
 	return resourceType
+}
+
+// legacyServiceForm resolves the "aws:<module>:<Type>" spelling (e.g. "aws:ec2:Instance").
+func legacyServiceForm(lowerType string) (string, bool) {
+	module, _, hasType := strings.Cut(strings.TrimPrefix(lowerType, "aws:"), ":")
+	if !hasType {
+		return "", false
+	}
+	svc, ok := legacyServiceForms[module]
+	return svc, ok
+}
+
+// classicPricedService reports the service whose estimator prices the classic type in
+// lowerType, matching whole type paths only (see classicPricedPaths).
+func classicPricedService(lowerType string) (string, bool) {
+	for service, paths := range classicPricedPaths {
+		for _, path := range paths {
+			if containsTypePath(lowerType, path) {
+				return service, true
+			}
+		}
+	}
+	return "", false
 }
 
 // estimateEKS calculates projected monthly cost for EKS clusters.
@@ -2367,6 +2329,27 @@ func (p *AWSPublicPlugin) estimateZeroCostResource(
 	setGrowthHint(p.logger.With().Str(pluginsdk.FieldTraceID, traceID).Logger(), resource.GetResourceType(), resp)
 
 	return resp
+}
+
+// containsTypePath reports whether path names a whole type in s. The match must start at
+// the beginning or after a ":" and end at a ":" or the end of the string, so "lb/loadbalancer"
+// does not match inside "elb/loadbalancer".
+func containsTypePath(s, path string) bool {
+	if path == "" {
+		return false
+	}
+	for offset := 0; ; {
+		i := strings.Index(s[offset:], path)
+		if i < 0 {
+			return false
+		}
+		start := offset + i
+		end := start + len(path)
+		if (start == 0 || s[start-1] == ':') && (end == len(s) || s[end] == ':') {
+			return true
+		}
+		offset = start + 1
+	}
 }
 
 // containsTypeToken reports whether token appears in s as a complete type

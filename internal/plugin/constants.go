@@ -210,6 +210,38 @@ var ZeroCostPulumiPatterns = map[string]string{
 	"ec2/eipassociation":        serviceAddressAssoc,
 }
 
+const natGatewayModule = "natgateway"
+
+// classicPricedPaths maps a canonical service to the classic aws: type paths its estimator prices.
+// A path is lowercase "<module>/<resource>" with no ":Type" suffix. Every other type in a module
+// (lb/listener, ec2/volumeAttachment, dynamodb/tableItem, ...) is unsupported.
+var classicPricedPaths = map[string][]string{
+	serviceEC2:         {"ec2/instance"},
+	serviceEBS:         {"ec2/volume", "ebs/volume"},
+	serviceRDS:         {"rds/instance", "rds/cluster", "rds/clusterinstance"},
+	serviceLambda:      {"lambda/function", "lambda/callbackfunction"},
+	serviceDynamoDB:    {"dynamodb/table"},
+	serviceNATGW:       {"ec2/natgateway", natGatewayModule},
+	serviceCloudWatch:  {"cloudwatch/loggroup", "cloudwatch/logstream", "cloudwatch/metricalarm"},
+	serviceElastiCache: {"elasticache/cluster", "elasticache/replicationgroup"},
+	serviceELB:         {"lb/loadbalancer", "alb/loadbalancer", "nlb/loadbalancer", "elb/loadbalancer"},
+	serviceASG:         {"autoscaling/group"},
+}
+
+// legacyServiceForms maps the short "aws:<module>:<Type>" spelling to its canonical service.
+// The short form names no sub-type path, so it keeps the module-level meaning it has always had.
+var legacyServiceForms = map[string]string{
+	serviceEC2:         serviceEC2,
+	serviceEBS:         serviceEBS,
+	serviceRDS:         serviceRDS,
+	serviceLambda:      serviceLambda,
+	serviceDynamoDB:    serviceDynamoDB,
+	natGatewayModule:   serviceNATGW,
+	serviceCloudWatch:  serviceCloudWatch,
+	serviceElastiCache: serviceElastiCache,
+	serviceEFS:         serviceEFS,
+}
+
 // IsZeroCostService returns true if the canonical service name has no direct AWS charges.
 func IsZeroCostService(service string) bool {
 	return ZeroCostServices[service]
