@@ -40,6 +40,7 @@ var legacyClassicTypes = map[string]string{
 	"aws:rds:instance":          serviceRDS,
 	"aws:dynamodb:table":        serviceDynamoDB,
 	"aws:natgateway:NatGateway": serviceNATGW,
+	"aws:natgw:NatGateway":      serviceNATGW,
 	"aws:efs:filesystem":        serviceEFS,
 	"aws:lambda:Function":       serviceLambda,
 	"aws:cloudwatch:LogGroup":   serviceCloudWatch,

@@ -238,6 +238,7 @@ var legacyServiceForms = map[string]string{
 	serviceLambda:      serviceLambda,
 	serviceDynamoDB:    serviceDynamoDB,
 	natGatewayModule:   serviceNATGW,
+	serviceNATGW:       serviceNATGW,
 	serviceCloudWatch:  serviceCloudWatch,
 	serviceElastiCache: serviceElastiCache,
 	serviceEFS:         serviceEFS,
