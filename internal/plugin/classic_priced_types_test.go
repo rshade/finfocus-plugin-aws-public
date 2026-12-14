@@ -29,6 +29,7 @@ var pricedClassicTypes = map[string]string{
 	"aws:lb/loadBalancer:LoadBalancer":                  serviceELB,
 	"aws:alb/loadBalancer:LoadBalancer":                 serviceELB,
 	"aws:elb/loadBalancer:LoadBalancer":                 serviceELB,
+	"aws:nlb/loadBalancer:LoadBalancer":                 serviceELB,
 	"aws:autoscaling/group:Group":                       serviceASG,
 }
 
@@ -40,6 +41,12 @@ var legacyClassicTypes = map[string]string{
 	"aws:dynamodb:table":        serviceDynamoDB,
 	"aws:natgateway:NatGateway": serviceNATGW,
 	"aws:efs:filesystem":        serviceEFS,
+	"aws:lambda:Function":       serviceLambda,
+	"aws:cloudwatch:LogGroup":   serviceCloudWatch,
+	"aws:elasticache:Cluster":   serviceElastiCache,
+	"aws:lb:LoadBalancer":       serviceELB,
+	"aws:alb:LoadBalancer":      serviceELB,
+	"aws:nlb:LoadBalancer":      serviceELB,
 }
 
 // unpricedClassicTypes are classic tokens that share a module with a priced type but have no estimator.
@@ -74,6 +81,7 @@ var unpricedClassicTypes = []string{
 	"aws:lb/listener:Listener",
 	"aws:alb/targetGroup:TargetGroup",
 	"aws:elb/loadBalancerPolicy:LoadBalancerPolicy",
+	"aws:foo:NatGateway",
 }
 
 func newClassicTypesPlugin() *AWSPublicPlugin {
@@ -149,6 +157,14 @@ func TestClassicFalseSupportCostsNothing(t *testing.T) {
 			assert.Zero(t, resp.GetCostPerMonth())
 			assert.Contains(t, resp.GetBillingDetail(), "not supported")
 		})
+	}
+}
+
+func TestClassicPricedPathsNameAModule(t *testing.T) {
+	for service, paths := range classicPricedPaths {
+		for _, path := range paths {
+			assert.Contains(t, path, "/", "%s path %q must be <module>/<resource>", service, path)
+		}
 	}
 }
 

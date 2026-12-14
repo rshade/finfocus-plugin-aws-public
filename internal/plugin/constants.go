@@ -213,7 +213,8 @@ var ZeroCostPulumiPatterns = map[string]string{
 const natGatewayModule = "natgateway"
 
 // classicPricedPaths maps a canonical service to the classic aws: type paths its estimator prices.
-// A path is lowercase "<module>/<resource>" with no ":Type" suffix. Every other type in a module
+// A path is lowercase "<module>/<resource>" with no ":Type" suffix; it always contains a slash, so it
+// can never match a bare type name such as the "NatGateway" in "aws:ec2:NatGateway". Every other type in a module
 // (lb/listener, ec2/volumeAttachment, dynamodb/tableItem, ...) is unsupported.
 var classicPricedPaths = map[string][]string{
 	serviceEC2:         {"ec2/instance"},
@@ -221,7 +222,7 @@ var classicPricedPaths = map[string][]string{
 	serviceRDS:         {"rds/instance", "rds/cluster", "rds/clusterinstance"},
 	serviceLambda:      {"lambda/function", "lambda/callbackfunction"},
 	serviceDynamoDB:    {"dynamodb/table"},
-	serviceNATGW:       {"ec2/natgateway", natGatewayModule},
+	serviceNATGW:       {"ec2/natgateway"},
 	serviceCloudWatch:  {"cloudwatch/loggroup", "cloudwatch/logstream", "cloudwatch/metricalarm"},
 	serviceElastiCache: {"elasticache/cluster", "elasticache/replicationgroup"},
 	serviceELB:         {"lb/loadbalancer", "alb/loadbalancer", "nlb/loadbalancer", "elb/loadbalancer"},
@@ -240,6 +241,9 @@ var legacyServiceForms = map[string]string{
 	serviceCloudWatch:  serviceCloudWatch,
 	serviceElastiCache: serviceElastiCache,
 	serviceEFS:         serviceEFS,
+	"lb":               serviceELB,
+	serviceALB:         serviceELB,
+	serviceNLB:         serviceELB,
 }
 
 // IsZeroCostService returns true if the canonical service name has no direct AWS charges.
