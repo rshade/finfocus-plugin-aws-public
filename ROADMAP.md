@@ -109,7 +109,7 @@ security overhead of cloud credentials.
 - [x] #484 `recommendations`: stable recommendation ids; excluded ids honored. Closed 2026-11-17. [M]
 - [x] #480 `plugin`: `GetPricingSpec` failure logs carry `service_type`. Closed 2026-11-17. [S]
 - [x] #390 `pricing`: Price List publication date returned as `pricing_as_of`. Closed 2026-11-17. [M]
-- [x] #477 `plugin`: Elastic IPs priced hourly from public IPv4 rates. Closed 2026-11-16. [M]
+- [x] #477 `plugin`: Elastic IP addresses priced hourly from public IPv4 rates. Closed 2026-11-16. [M]
 - [x] #475 `plugin`: free EC2 networking resources return $0. Closed 2026-11-04. [S]
 - [x] #472 `router`: `Supports` declines an AWS resource with no region. Closed 2026-11-04. [S]
 - [x] #393 `plugin`: ECS Fargate services priced per task. Closed 2026-11-03. [L]
@@ -125,7 +125,7 @@ security overhead of cloud credentials.
 - [x] `plugin`: `GetPluginInfo` advertises settings (finfocus-spec v0.7.6). [S]
 - [x] `deps`: finfocus-spec v0.7.5; handler status codes reach the host. [S]
 - [x] `plugin`: finfocus-spec v0.7.4; `GetActualCost` reads `resource`. [S]
-- [x] `plugin`: `PULUMICOST_*` fallbacks removed (breaking); prose and vuln checks in CI. Closed 2026-10-04. [M]
+- [x] `plugin`: `PULUMICOST_*` fallbacks removed (breaking); prose and vulnerability checks in CI. Closed 2026-10-04. [M]
 - [x] `deps`: finfocus-spec v0.7.3 with descriptor attributes. Closed 2026-10-04. [S]
 
 ### 2026-Q3
@@ -133,7 +133,7 @@ security overhead of cloud credentials.
 - [x] #389 `pricing`: NAT Gateway priced from the AmazonEC2 offer. Closed 2026-09-25. [M]
 - [x] #385 `plugin`: Terraform types resolve to Pulumi tokens (#382). Closed 2026-09-24. [M]
 - [x] #295 `plugin`: ASG cost estimator for autoscaling groups. Closed 2026-09-24. [L]
-- [x] `lint`: golangci-lint v2.13.2 upgrade and goconst fixes. [S]
+- [x] `lint`: golangci-lint v2.13.2 upgrade and `goconst` fixes. [S]
 
 ### 2026-Q1
 
