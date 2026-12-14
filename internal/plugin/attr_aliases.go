@@ -91,6 +91,7 @@ var serviceAliases = map[string][]aliasPair{
 	serviceEIP: {
 		{from: "networkInterface", to: "network_interface"},
 		{from: "associationId", to: "association_id"},
+		{from: "instanceId", to: "instance"},
 	},
 	serviceFargate: {
 		{from: "desiredCount", to: "desired_count"},

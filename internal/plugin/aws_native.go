@@ -22,6 +22,7 @@ var awsNativeOverrides = map[string]awsNativeOverride{
 	"aws-native:cloudwatch:Alarm":   {classic: "aws:cloudwatch/metricAlarm:MetricAlarm", service: ""},
 	"aws-native:logs:LogGroup":      {classic: "aws:cloudwatch/logGroup:LogGroup", service: ""},
 	"aws-native:rds:DbInstance":     {classic: "aws:rds/instance:Instance", service: ""},
+	"aws-native:ec2:Volume":         {classic: "aws:ebs/volume:Volume", service: ""},
 	"aws-native:lambda:WebFunction": {classic: "", service: serviceLambdaWebFunction},
 }
 

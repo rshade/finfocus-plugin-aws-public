@@ -187,7 +187,8 @@ memory MB. DynamoDB fills `billingMode`. ELB fills `loadBalancerType`
 that with the strict classic path, which claims only the types in
 `classicPricedPaths`. So a native token whose rewrite is not priced is refused
 without an entry. `awsNativeOverrides` is checked first. A classic entry renames
-a token to its real twin (`cloudwatch:Alarm`, `logs:LogGroup`, `rds:DbInstance`).
+a token to its real twin (`cloudwatch:Alarm`, `logs:LogGroup`, `rds:DbInstance`,
+`ec2:Volume`, which must reach `ebs/volume` so `EstimateCost` uses the EBS path).
 A service entry prices a token with no twin. `awsNativeDeclines` holds the five
 tokens whose twin is priced by the right service but whose estimator reads
 classic input names the aws-native schema does not carry (`dynamodb:Table`,

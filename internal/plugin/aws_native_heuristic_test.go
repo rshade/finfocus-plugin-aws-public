@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 const awsNativeHeuristicDescriptorsFile = "testdata/aws_native_heuristic/core_descriptors.json"
@@ -46,6 +47,7 @@ func TestClassicAWSType(t *testing.T) {
 		{"service override keeps the token", "aws-native:lambda:WebFunction", "aws-native:lambda:WebFunction"},
 		{"declined token keeps the token", "aws-native:dynamodb:Table", "aws-native:dynamodb:Table"},
 		{"rewrite names the classic twin", "aws-native:rds:DbInstance", "aws:rds/instance:Instance"},
+		{"volume names its ebs twin", "aws-native:ec2:Volume", "aws:ebs/volume:Volume"},
 		{
 			"unlisted type rewrites like any other",
 			"aws-native:ec2:TransitGateway",
@@ -140,8 +142,47 @@ func TestAWSNativeHeuristic_EstimateCostMatchesClassicTwin(t *testing.T) {
 		})
 	}
 
-	_, err := plugin.EstimateCost(t.Context(), &pbc.EstimateCostRequest{ResourceType: "aws-native:lambda:WebFunction"})
+	volume, err := structpb.NewStruct(map[string]any{"volumeType": "gp3", "size": 100})
+	require.NoError(t, err)
+	classicVolume, err := plugin.EstimateCost(t.Context(),
+		&pbc.EstimateCostRequest{ResourceType: "aws:ebs/volume:Volume", Attributes: volume})
+	require.NoError(t, err)
+	require.Positive(t, classicVolume.GetCostMonthly())
+	nativeVolume, err := plugin.EstimateCost(t.Context(),
+		&pbc.EstimateCostRequest{ResourceType: "aws-native:ec2:Volume", Attributes: volume})
+	require.NoError(t, err)
+	assert.InDelta(t, classicVolume.GetCostMonthly(), nativeVolume.GetCostMonthly(), 1e-9)
+
+	_, err = plugin.EstimateCost(t.Context(), &pbc.EstimateCostRequest{ResourceType: "aws-native:lambda:WebFunction"})
 	assert.Error(t, err, "the web function must not reach a Lambda estimator through EstimateCost")
+}
+
+// TestAWSNativeHeuristic_EIPAssociatedByInstanceID checks that an aws-native
+// Elastic IP attached through instanceId takes the in-use rate, like a classic
+// one attached through instance. The rates differ so an idle quote cannot match.
+func TestAWSNativeHeuristic_EIPAssociatedByInstanceID(t *testing.T) {
+	mock := newMockPricingClient("us-east-1", "USD")
+	mock.eipInUsePrice = 0.005
+	mock.eipIdlePrice = 0.007
+	plugin := NewAWSPublicPlugin("us-east-1", "test", mock, zerolog.Nop())
+
+	cost := func(resourceType, key string) *pbc.GetProjectedCostResponse {
+		resp, err := plugin.GetProjectedCost(t.Context(), &pbc.GetProjectedCostRequest{
+			Resource: &pbc.ResourceDescriptor{
+				Provider:     "aws",
+				ResourceType: resourceType,
+				Region:       "us-east-1",
+				Tags:         map[string]string{"domain": "vpc", key: "i-0123456789abcdef0"},
+			},
+		})
+		require.NoError(t, err)
+		return resp
+	}
+	classic := cost("aws:ec2/eip:Eip", "instance")
+	require.Contains(t, classic.GetBillingDetail(), "in-use")
+	native := cost("aws-native:ec2:Eip", "instanceId")
+	assert.Equal(t, classic.GetBillingDetail(), native.GetBillingDetail())
+	assert.InDelta(t, classic.GetCostPerMonth(), native.GetCostPerMonth(), 1e-9)
 }
 
 func newAWSNativeHeuristicPlugin() *AWSPublicPlugin {
