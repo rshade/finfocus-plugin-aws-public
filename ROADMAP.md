@@ -81,6 +81,12 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] `plugin`: each service claims only the resource types its estimator
+  prices. Other types in the EC2, EBS, RDS, Lambda, DynamoDB, ElastiCache,
+  EFS, load balancer and CloudWatch modules, such as
+  `aws:lambda/permission:Permission` or `aws:rds/subnetGroup:SubnetGroup`,
+  are unsupported instead of supported with an error or a $0 row for the
+  wrong service. [M]
 - [x] #513 `recommendations`: version upgrade advice shows the AWS support
   deadline and the monthly extended-support fee avoided for covered RDS,
   Aurora, ElastiCache, and EKS versions. The window defaults to 90 days. [M]
