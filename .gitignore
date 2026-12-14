@@ -69,3 +69,6 @@ CodeRabbitPromptGrok.md
 
 # Machine-local agent workspace config
 .kimi-code/
+
+# Playwright MCP screenshots, snapshots, and console logs
+.playwright-mcp/
