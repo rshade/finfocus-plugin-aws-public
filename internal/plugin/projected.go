@@ -1363,7 +1363,7 @@ func isS3BucketType(resourceTypeLower string) bool {
 
 // detectService maps a provider resource type string to a normalized service identifier.
 // The input resourceType is expected to be normalized by normalizeResourceType().
-func detectService(resourceType string) string { //nolint:gocognit // one branch per supported service
+func detectService(resourceType string) string {
 	// Fast path for canonical forms
 	switch resourceType {
 	case serviceEC2,
