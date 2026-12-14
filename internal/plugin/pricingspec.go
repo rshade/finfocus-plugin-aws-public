@@ -25,6 +25,7 @@ const (
 	billingModeTieredPerMetric     = "tiered_per_metric"
 	billingModeTieredIngestStorage = "tiered_ingestion_plus_storage"
 	billingModeZeroCost            = "zero_cost"
+	billingModeUsageBased          = "usage_based"
 	billingModeUnknown             = "unknown"
 )
 
@@ -94,6 +95,8 @@ func (p *AWSPublicPlugin) GetPricingSpec(
 		spec = p.s3PricingSpec(resource)
 	case serviceLambda:
 		spec = p.lambdaPricingSpec(resource)
+	case serviceLambdaWebFunction:
+		spec = lambdaWebFunctionPricingSpec(resource)
 	case serviceRDS:
 		spec = p.rdsPricingSpec(traceID, resource)
 	case serviceDynamoDB:

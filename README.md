@@ -64,6 +64,7 @@ public pricing data at build time and serves cost estimates via gRPC.
 - **DynamoDB**: On-demand and provisioned capacity modes with storage
 - **ELB Load Balancers**: ALB and NLB pricing with LCU/NLCU billing
 - **EFS File Systems**: Storage by class (Standard, IA, Archive, One Zone), provisioned and elastic throughput
+- **aws-native types**: `aws-native:ec2:Instance`, `aws-native:ec2:Volume`, `aws-native:rds:DbInstance` and `aws-native:iam:Role` price exactly like their `aws:` twins. `aws-native:lambda:WebFunction` is a usage-based $0 row (no Lambda rate applies)
 
 **Stub Support (returns $0 with explanation):**
 

@@ -181,6 +181,12 @@ defaults when no SKU is present. ElastiCache fills `nodeType`. Lambda fills
 memory MB. DynamoDB fills `billingMode`. ELB fills `loadBalancerType`
 (`application` to `alb`, `network` to `nlb`, `gateway` to `gwlb`).
 
+`aws-native:` type tokens resolve through `awsNativeServices`
+(`internal/plugin/aws_native.go`), which `normalizeResourceType` checks first,
+so every RPC sees the same service. Add a native token there only with a
+twin-parity test. `aws-native:lambda:WebFunction` is usage-based: it is
+supported, $0, and SKU-optional, and it never takes a Lambda function rate.
+
 Do not log `attributes`. Tag logs go through `sanitizeTagsForLogging`.
 Production `GetTags()` calls stay in `inputs.go` and in those log lines.
 `TestProductionGetTagsStayInInputs` enforces that.

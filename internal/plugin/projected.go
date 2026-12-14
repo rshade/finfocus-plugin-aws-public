@@ -35,6 +35,10 @@ const (
 //   - "aws:ec2/vpc:Vpc" -> "vpc"
 //   - "ec2" -> "ec2"
 func normalizeResourceType(resourceType string) string { //nolint:gocognit
+	if service, ok := awsNativeServices[resourceType]; ok {
+		return service
+	}
+
 	rt := strings.ToLower(resourceType)
 
 	// Pattern: aws:<service>/...:... or aws:<service>:...
@@ -268,6 +272,8 @@ func (p *AWSPublicPlugin) GetProjectedCost( //nolint:funlen
 		resp, err = p.estimateS3(traceID, resource)
 	case serviceLambda:
 		resp, err = p.estimateLambda(traceID, resource)
+	case serviceLambdaWebFunction:
+		resp = p.estimateLambdaWebFunction(traceID, resource)
 	case serviceDynamoDB:
 		resp, err = p.estimateDynamoDB(traceID, resource)
 	case serviceELB:

@@ -20,6 +20,7 @@ const (
 	serviceEKSIdentityProviderConfig  = "eksidentityproviderconfig"
 	serviceEKSFargateProfile          = "eksfargateprofile"
 	serviceLambda                     = "lambda"
+	serviceLambdaWebFunction          = "lambdawebfunction"
 	serviceDynamoDB                   = "dynamodb"
 	serviceELB                        = "elb"
 	serviceALB                        = "alb"
