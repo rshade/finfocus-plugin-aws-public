@@ -393,6 +393,7 @@ Parameters:
     Type: String
 Conditions:
   UseA: !Equals [a, a]
+  Unset: !Equals [a, b]
   Unresolved: !Equals [!Ref Env, prod]
 Resources:
   AppLT:
@@ -422,6 +423,15 @@ Resources:
       LaunchTemplate:
         LaunchTemplateId: !If [UseA, !Ref AppLT, lt-0123456789abcdef0]
         Version: "1"
+  MixedIfASG:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      MinSize: 1
+      MixedInstancesPolicy:
+        LaunchTemplate: !If
+          - UseA
+          - LaunchTemplateSpecification: {LaunchTemplateId: !Ref AppLT, Version: "1"}
+          - !Ref AWS::NoValue
   UnknownBlockASG:
     Type: AWS::AutoScaling::AutoScalingGroup
     Properties:
@@ -449,6 +459,17 @@ Resources:
       LaunchTemplate:
         Id: lt-0123456789abcdef0
         Version: "3"
+  NoTemplateID:
+    Type: AWS::EKS::Nodegroup
+    Properties:
+      LaunchTemplate:
+        Id: !If [Unset, !Ref AppLT, !Ref AWS::NoValue]
+        Version: !If [Unset, "1", !Ref AWS::NoValue]
+  UnresolvedTemplateID:
+    Type: AWS::EKS::Nodegroup
+    Properties:
+      LaunchTemplate:
+        Id: !Ref Env
   Replicas:
     Type: AWS::ElastiCache::ReplicationGroup
     Properties:
@@ -470,6 +491,7 @@ Resources:
 	}
 	assert.Equal(t, "m5.large", attrsOf(res["IfBlockASG"].GetResource())["ref.launchTemplate.sku"])
 	assert.Equal(t, "m5.large", attrsOf(res["IfIdASG"].GetResource())["ref.launchTemplate.sku"])
+	assert.Equal(t, "m5.large", attrsOf(res["MixedIfASG"].GetResource())["ref.launchTemplate.sku"])
 	assert.Equal(t, []string{"ref.launchTemplate.sku"}, res["UnknownBlockASG"].GetUnknownProperties())
 
 	svc := attrsOf(res["IfSvc"].GetResource())
@@ -483,6 +505,14 @@ Resources:
 	external := attrsOf(res["ExternalLT"].GetResource())
 	assert.Equal(t, map[string]any{"id": "lt-0123456789abcdef0", "version": "3"}, external["launchTemplate"],
 		"a launch template the parser cannot read still tells the estimator one exists")
+
+	require.Contains(t, res, "NoTemplateID")
+	assert.NotContains(t, attrsOf(res["NoTemplateID"].GetResource()), "launchTemplate",
+		"a launch template with no ID or name is absent, so the estimator applies its default")
+	assert.Empty(t, res["NoTemplateID"].GetUnknownProperties())
+	require.Contains(t, res, "UnresolvedTemplateID")
+	assert.NotContains(t, attrsOf(res["UnresolvedTemplateID"].GetResource()), "launchTemplate")
+	assert.Contains(t, res["UnresolvedTemplateID"].GetUnknownProperties(), "instanceType")
 
 	assert.Equal(t, []string{"numCacheNodes"}, res["Replicas"].GetUnknownProperties())
 	assert.EqualValues(t, 2, attrsOf(res["ReplicasNoValue"].GetResource())["numCacheNodes"],

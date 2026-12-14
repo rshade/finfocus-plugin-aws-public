@@ -216,16 +216,34 @@ func setNodegroupLaunchTemplateType(props *yaml.Node, b *attrBuilder, crossRef *
 	spec, ok := crossRef.LaunchTemplate[target]
 	switch {
 	case !ok:
-		external := make(map[string]any)
-		b.setNestedFromNode(ltNode, external, "Id", "id", "launchTemplate.id")
-		b.setNestedFromNode(ltNode, external, "Name", "name", "launchTemplate.name")
-		b.setNestedFromNode(ltNode, external, "Version", "version", "launchTemplate.version")
-		b.attrs["launchTemplate"] = external
+		setExternalLaunchTemplate(ltNode, b)
 	case spec.InstanceType != "":
 		b.attrs["instanceType"] = spec.InstanceType
 	case spec.Unknown:
 		b.addUnknown("instanceType")
 	}
+}
+
+// setExternalLaunchTemplate passes on a node group's launch template that is
+// not defined in the same file, so the estimator knows the instance type is on
+// it. It is set only when the ID or name resolves: a block whose ID and name
+// are both AWS::NoValue names no template, and an ID or name that cannot be
+// resolved leaves instanceType unknown.
+func setExternalLaunchTemplate(ltNode *yaml.Node, b *attrBuilder) {
+	external := make(map[string]any)
+	b.setNestedFromNode(ltNode, external, "Id", "id", "launchTemplate.id")
+	b.setNestedFromNode(ltNode, external, "Name", "name", "launchTemplate.name")
+	_, idUnknown := b.unknowns["launchTemplate.id"]
+	_, nameUnknown := b.unknowns["launchTemplate.name"]
+	if idUnknown || nameUnknown {
+		b.addUnknown("instanceType")
+		return
+	}
+	if len(external) == 0 {
+		return
+	}
+	b.setNestedFromNode(ltNode, external, "Version", "version", "launchTemplate.version")
+	b.attrs["launchTemplate"] = external
 }
 
 func translateASG(props *yaml.Node, b *attrBuilder, crossRef *crossRefIndex) {
