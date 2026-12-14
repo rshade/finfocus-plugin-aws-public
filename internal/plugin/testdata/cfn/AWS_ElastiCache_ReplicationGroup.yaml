@@ -1,0 +1,9 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Resources:
+  Primary:
+    Type: AWS::ElastiCache::ReplicationGroup
+    Properties:
+      CacheNodeType: cache.t3.micro
+      Engine: redis
+      NumNodeGroups: 2
+      ReplicasPerNodeGroup: 0

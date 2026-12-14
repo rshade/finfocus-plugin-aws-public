@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 
@@ -18,6 +19,7 @@ import (
 
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginid"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginsettings"
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
 	"github.com/rshade/finfocus-plugin-aws-public/pkg/typeregistry"
 )
 
@@ -74,14 +76,17 @@ func (r *Plugin) Name() string {
 // list. Legacy supports_* metadata is left unset so finfocus-spec v0.7.3 can
 // backfill it from that list.
 func (r *Plugin) GetPluginInfo(_ context.Context, _ *pbc.GetPluginInfoRequest) (*pbc.GetPluginInfoResponse, error) {
+	meta := map[string]string{
+		"type": "multi-region-router",
+	}
+	maps.Copy(meta, cfnparse.ParseMetadata())
+
 	return &pbc.GetPluginInfoResponse{
-		Name:        r.Name(),
-		Version:     r.version,
-		SpecVersion: pluginsdk.SpecVersion,
-		Providers:   []string{awsProvider},
-		Metadata: map[string]string{
-			"type": "multi-region-router",
-		},
+		Name:         r.Name(),
+		Version:      r.version,
+		SpecVersion:  pluginsdk.SpecVersion,
+		Providers:    []string{awsProvider},
+		Metadata:     meta,
 		Capabilities: r.capabilities(),
 		Settings:     pluginsettings.Router(),
 	}, nil
@@ -111,6 +116,9 @@ func (r *Plugin) capabilities() []pbc.PluginCapability {
 	}
 	if _, ok := any(r).(pluginsdk.ResolveResourceTypesProvider); ok {
 		capabilities = append(capabilities, pbc.PluginCapability_PLUGIN_CAPABILITY_RESOLVE_RESOURCE_TYPES)
+	}
+	if _, ok := any(r).(pluginsdk.CostParseProvider); ok {
+		capabilities = append(capabilities, pbc.PluginCapability_PLUGIN_CAPABILITY_COST_PARSE)
 	}
 	return capabilities
 }

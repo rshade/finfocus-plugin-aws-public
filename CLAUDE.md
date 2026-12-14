@@ -190,6 +190,18 @@ Terraform fixtures live in `internal/plugin/testdata/terraform/`.
 The fixture plugin uses a mock pricing client because the fallback
 RDS, Lambda, and DynamoDB embeds have empty product maps.
 
+CloudFormation and SAM template parsing lives in the standalone exported
+package `pkg/cfnparse`, implementing `CostParseService/Parse` (`format: "cfn"`)
+on both `AWSPublicPlugin` (`internal/plugin/parse.go`) and `router.Plugin`
+(`internal/router/parse.go`), and registering `SOURCE_FORMAT_CLOUDFORMATION` in
+`pkg/typeregistry`. CloudFormation fixtures live in
+`internal/plugin/testdata/cfn/` (`TestCFNMappingsHaveFixtures`, `TestCFNFixtures`).
+A supplied `AWS::Region` is stamped on every parsed resource, including S3,
+IAM, and zero-cost types; regional classification only decides whether
+`AWS::Region` is required. The router declines a descriptor with no region,
+so leaving it off global types would price them on a regional binary but not
+through the router (`TestCostParse_RouterPlacesGlobalAndZeroCostResources`).
+
 ### GetProjectedCostResponse (Proto Output)
 
 ```protobuf
@@ -459,8 +471,12 @@ added to `tools/generate-pricing/main.go` that stripped 85% of pricing data:
 
 ```text
 cmd/
-  finfocus-plugin-aws-public/     # gRPC service entrypoint
-    main.go                          # Calls pluginsdk.Serve()
+  finfocus-plugin-aws-public/          # gRPC service entrypoint (CostSource + CostParse)
+    main.go                            # Calls pluginsdk.Serve()
+  finfocus-plugin-aws-public-router/   # Multi-region router gRPC entrypoint
+    main.go                            # Routes regional RPCs and handles CostParse directly
+pkg/
+  cfnparse/          # Standalone CloudFormation & SAM YAML/JSON parser (CostParse format "cfn")
 internal/
   carbon/
     constants.go     # PUE, default utilization, hours per month
@@ -471,7 +487,8 @@ internal/
     data/
       ccf_instance_specs.csv  # Embedded CCF instance power data
   plugin/
-    plugin.go        # Implements Plugin interface from pluginsdk
+    plugin.go        # Implements Plugin & CostParseProvider interfaces from pluginsdk
+    parse.go         # CostParseService/Parse handler (format: "cfn")
     supports.go      # Supports() logic for resource type + region checks
     projected.go     # GetProjectedCost() logic for EC2/EBS/stubs
     pricingspec.go   # Optional GetPricingSpec() logic
@@ -480,6 +497,11 @@ internal/
   pricing/
     client.go        # Pricing client with thread-safe lookup methods
     embed_*.go       # Region-specific embedded pricing (build-tagged)
+  router/
+    router.go        # Multi-region router and capability advertisement
+    parse.go         # Direct in-process CostParseService/Parse handler
+  typeregistry/
+    typeregistry.go  # SOURCE_FORMAT_TERRAFORM and SOURCE_FORMAT_CLOUDFORMATION mappings
   config/
     config.go        # Configuration (currency, discount factor)
 tools/
@@ -1080,6 +1102,10 @@ carbonGrams = energyWithPUE × gridIntensity × 1,000,000
 **Files:**
 - `internal/carbon/` - Carbon estimation module
 - `internal/carbon/data/ccf_instance_specs.csv` - Embedded instance specs (via `make generate-carbon-data`)
+- `internal/carbon/data/*.csv` are gitignored and generated. A stale local
+  `storage_specs.csv` without `efs` rows fails `TestGetEFSStorageSpec`,
+  `TestEFSEstimator_EstimateCarbonGrams`, and `TestEstimateEFS_Carbon`.
+  Rerun `make generate-carbon-data` after pulling a new storage class
 
 ## Code Style Guidelines
 

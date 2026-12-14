@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginid"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginsettings"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/router"
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
 )
 
 // version is the plugin version, set at build time via ldflags.
@@ -103,6 +105,11 @@ func run() error {
 		return err
 	}
 
+	routerMeta := map[string]string{
+		"type": "multi-region-router",
+	}
+	maps.Copy(routerMeta, cfnparse.ParseMetadata())
+
 	config := pluginsdk.ServeConfig{
 		Plugin: routerPlugin,
 		Port:   port,
@@ -111,10 +118,8 @@ func run() error {
 			Version:     version,
 			SpecVersion: pluginsdk.SpecVersion,
 			Providers:   []string{"aws"},
-			Metadata: map[string]string{
-				"type": "multi-region-router",
-			},
-			Settings: pluginsettings.Router(),
+			Metadata:    routerMeta,
+			Settings:    pluginsettings.Router(),
 		},
 	}
 
