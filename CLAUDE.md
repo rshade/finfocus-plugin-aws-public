@@ -1067,9 +1067,11 @@ extracted binary to dot-prefixed `.tmp` files in the target directory and
 renames the binary into place (`installAtomic`). Routers that share one HOME
 never write to the same file, and `Discover` never matches a partial file.
 The archive format (zip or tar.gz) comes from the release archive name, not
-the temp path. If the rename fails while a non-empty regular binary is
-already installed (a running binary on Windows), that binary is kept and a
-warning is logged (#536).
+the temp path. A failed rename is retried 5 times with a doubling delay
+(150 ms in total), because Windows antivirus can hold the binary open for a
+moment. If it still fails while a non-empty regular binary is already
+installed (a running binary on Windows), that binary is kept and a warning
+is logged (#536). Tests replace the rename through `Downloader.rename`.
 
 ## Cost Estimation Scope
 

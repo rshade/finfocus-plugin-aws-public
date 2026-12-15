@@ -464,13 +464,7 @@ func TestDownloader_Download_ConcurrentSharedTargetDir(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, bytes.Equal(binaryContent, content), "installed binary differs from the archive entry")
 
-	entries, err := os.ReadDir(targetDir)
-	require.NoError(t, err)
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		names = append(names, entry.Name())
-	}
-	assert.Equal(t, []string{binaryName}, names, "only the installed binary should remain")
+	assertOnlyEntry(t, targetDir, binaryName)
 }
 
 // newStaggeredArchiveHandler serves checksums.txt immediately and the archive in chunks,
@@ -606,8 +600,9 @@ func TestDownloader_Download_ZipArchive(t *testing.T) {
 // TestInstallAtomic verifies how installAtomic installs a temp file and handles a
 // failed rename.
 //
-// A failed rename keeps the destination only when it is already a non-empty regular
-// file: on Windows a running binary cannot be replaced, and another router may have
+// A failed rename is retried renameAttempts times, so a rename that fails briefly
+// still installs the new binary. A rename that keeps failing keeps the destination
+// only when it is already a non-empty regular file: on Windows a running binary cannot be replaced, and another router may have
 // installed the same binary first. That result returns the destination with an
 // error wrapping errKeptExistingBinary and the rename error, so the caller can log
 // it. An empty file, a missing file, a directory, or a dangling symlink at the
@@ -615,17 +610,20 @@ func TestDownloader_Download_ZipArchive(t *testing.T) {
 //
 // Test workflow:
 //  1. Writes the temp file and sets up the destination for the row
-//  2. Calls installAtomic with the row's rename function
-//  3. Asserts the temp file is gone, then checks the returned path or error and the
-//     installed bytes and mode
+//  2. Calls installAtomic with a rename that fails the row's number of times first
+//  3. Asserts the temp file is gone and the number of rename calls, then checks the
+//     returned path or error and the installed bytes and mode
 func TestInstallAtomic(t *testing.T) {
 	errRename := errors.New("rename refused")
-	failingRename := func(string, string) error { return errRename }
+	writeOldBinary := func(t *testing.T, dest string) {
+		require.NoError(t, os.WriteFile(dest, []byte("running binary"), 0o755))
+	}
 
 	tests := []struct {
 		name      string
 		setupDest func(t *testing.T, dest string)
-		rename    func(string, string) error
+		failures  int
+		wantCalls int
 		wantErr   bool
 		wantKept  bool
 		wantBytes []byte
@@ -633,15 +631,21 @@ func TestInstallAtomic(t *testing.T) {
 		{
 			name:      "rename succeeds",
 			setupDest: func(*testing.T, string) {},
-			rename:    os.Rename,
+			wantCalls: 1,
 			wantBytes: []byte("new binary"),
 		},
 		{
-			name: "rename fails over non-empty regular file",
-			setupDest: func(t *testing.T, dest string) {
-				require.NoError(t, os.WriteFile(dest, []byte("running binary"), 0o755))
-			},
-			rename:    failingRename,
+			name:      "rename succeeds on a retry over non-empty regular file",
+			setupDest: writeOldBinary,
+			failures:  2,
+			wantCalls: 3,
+			wantBytes: []byte("new binary"),
+		},
+		{
+			name:      "rename fails over non-empty regular file",
+			setupDest: writeOldBinary,
+			failures:  renameAttempts,
+			wantCalls: renameAttempts,
 			wantKept:  true,
 			wantBytes: []byte("running binary"),
 		},
@@ -650,13 +654,15 @@ func TestInstallAtomic(t *testing.T) {
 			setupDest: func(t *testing.T, dest string) {
 				require.NoError(t, os.WriteFile(dest, nil, 0o755))
 			},
-			rename:  failingRename,
-			wantErr: true,
+			failures:  renameAttempts,
+			wantCalls: renameAttempts,
+			wantErr:   true,
 		},
 		{
 			name:      "rename fails with no destination",
 			setupDest: func(*testing.T, string) {},
-			rename:    failingRename,
+			failures:  renameAttempts,
+			wantCalls: renameAttempts,
 			wantErr:   true,
 		},
 		{
@@ -664,8 +670,9 @@ func TestInstallAtomic(t *testing.T) {
 			setupDest: func(t *testing.T, dest string) {
 				require.NoError(t, os.Mkdir(dest, 0o755))
 			},
-			rename:  failingRename,
-			wantErr: true,
+			failures:  renameAttempts,
+			wantCalls: renameAttempts,
+			wantErr:   true,
 		},
 		{
 			name: "rename fails over dangling symlink",
@@ -675,8 +682,9 @@ func TestInstallAtomic(t *testing.T) {
 				}
 				require.NoError(t, os.Symlink(filepath.Join(filepath.Dir(dest), "missing"), dest))
 			},
-			rename:  failingRename,
-			wantErr: true,
+			failures:  renameAttempts,
+			wantCalls: renameAttempts,
+			wantErr:   true,
 		},
 	}
 
@@ -688,9 +696,11 @@ func TestInstallAtomic(t *testing.T) {
 			require.NoError(t, os.WriteFile(tmp, []byte("new binary"), 0o600))
 			tt.setupDest(t, dest)
 
-			got, err := installAtomic(tmp, dest, tt.rename)
+			var calls int
+			got, err := installAtomic(tmp, dest, failingRename(tt.failures, errRename, &calls))
 
 			assert.NoFileExists(t, tmp, "temp file should be removed")
+			assert.Equal(t, tt.wantCalls, calls, "rename calls")
 			if tt.wantErr {
 				require.ErrorIs(t, err, errRename)
 				assert.NotErrorIs(t, err, errKeptExistingBinary)
@@ -749,26 +759,7 @@ func TestDownloader_Download_ReplacesBinaryByRename(t *testing.T) {
 		defer oldHandle.Close()
 	}
 
-	logger := zerolog.New(zerolog.NewTestWriter(t))
-	d := NewDownloader("1.0.0", targetDir, logger)
-	archiveName := d.archiveName(region)
-	archiveBytes := createTestArchive(t, archiveName, binaryName, newContent)
-	sum := sha256.Sum256(archiveBytes)
-	checksumContent := fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), archiveName)
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v1.0.0/checksums.txt":
-			fmt.Fprint(w, checksumContent)
-		case "/v1.0.0/" + archiveName:
-			_, _ = w.Write(archiveBytes)
-		default:
-			t.Errorf("unexpected request: %s", r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer server.Close()
-	d.baseURL = server.URL
+	d := newReleaseDownloader(t, targetDir, region, binaryName, newContent)
 
 	path, err := d.Download(context.Background(), region)
 	require.NoError(t, err)
@@ -786,4 +777,125 @@ func TestDownloader_Download_ReplacesBinaryByRename(t *testing.T) {
 		require.NoError(t, readErr)
 		assert.Equal(t, oldContent, oldBytes, "an open handle should still read the old binary")
 	}
+}
+
+// TestDownloader_Download_KeepsInstalledBinaryWhenRenameFails verifies that Download
+// uses the installed binary when the new one cannot be renamed over it.
+//
+// On Windows a running binary cannot be replaced. Download must then return the
+// installed binary without an error (installAtomic reports the kept binary through
+// errKeptExistingBinary, which the extractor logs and absorbs) and leave no temp file.
+//
+// Test workflow:
+//  1. Installs an old binary at the destination
+//  2. Sets a rename that always fails and runs Download
+//  3. Asserts the destination path, no error, every rename attempt used, the old
+//     bytes kept, and only the binary left in the directory
+func TestDownloader_Download_KeepsInstalledBinaryWhenRenameFails(t *testing.T) {
+	targetDir := t.TempDir()
+	region := "us-east-1"
+	binaryName := fmt.Sprintf("finfocus-plugin-aws-public-%s", region)
+	dest := filepath.Join(targetDir, binaryName)
+	oldContent := []byte("running binary")
+	require.NoError(t, os.WriteFile(dest, oldContent, 0o755))
+
+	d := newReleaseDownloader(t, targetDir, region, binaryName, []byte("new binary"))
+	var calls int
+	d.rename = failingRename(renameAttempts, errors.New("sharing violation"), &calls)
+
+	path, err := d.Download(context.Background(), region)
+	require.NoError(t, err)
+	assert.Equal(t, dest, path)
+	assert.Equal(t, renameAttempts, calls, "rename calls")
+
+	content, err := os.ReadFile(dest)
+	require.NoError(t, err)
+	assert.Equal(t, oldContent, content)
+	assertOnlyEntry(t, targetDir, binaryName)
+}
+
+// TestDownloader_Download_RetriesFailedRename verifies that Download installs the new
+// binary when the rename fails briefly and then succeeds.
+//
+// On Windows, antivirus can hold the installed binary open for a moment, so the
+// first renames fail with a sharing violation. Keeping the old binary at that point
+// would discard a verified download and launch an older version.
+//
+// Test workflow:
+//  1. Installs an old binary at the destination
+//  2. Sets a rename that fails twice and then renames, and runs Download
+//  3. Asserts three rename calls, the new bytes installed, and only the binary left
+func TestDownloader_Download_RetriesFailedRename(t *testing.T) {
+	targetDir := t.TempDir()
+	region := "us-east-1"
+	binaryName := fmt.Sprintf("finfocus-plugin-aws-public-%s", region)
+	dest := filepath.Join(targetDir, binaryName)
+	newContent := []byte("new binary")
+	require.NoError(t, os.WriteFile(dest, []byte("running binary"), 0o755))
+
+	d := newReleaseDownloader(t, targetDir, region, binaryName, newContent)
+	var calls int
+	d.rename = failingRename(2, errors.New("sharing violation"), &calls)
+
+	path, err := d.Download(context.Background(), region)
+	require.NoError(t, err)
+	assert.Equal(t, dest, path)
+	assert.Equal(t, 3, calls, "rename calls")
+
+	content, err := os.ReadFile(dest)
+	require.NoError(t, err)
+	assert.Equal(t, newContent, content)
+	assertOnlyEntry(t, targetDir, binaryName)
+}
+
+// newReleaseDownloader returns a Downloader for version 1.0.0 whose base URL is a test
+// server that publishes one archive holding binaryName with content, and its checksum.
+func newReleaseDownloader(t *testing.T, targetDir, region, binaryName string, content []byte) *Downloader {
+	t.Helper()
+
+	d := NewDownloader("1.0.0", targetDir, zerolog.New(zerolog.NewTestWriter(t)))
+	archiveName := d.archiveName(region)
+	archiveBytes := createTestArchive(t, archiveName, binaryName, content)
+	sum := sha256.Sum256(archiveBytes)
+	checksumContent := fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), archiveName)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1.0.0/checksums.txt":
+			fmt.Fprint(w, checksumContent)
+		case "/v1.0.0/" + archiveName:
+			_, _ = w.Write(archiveBytes)
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	d.baseURL = server.URL
+	return d
+}
+
+// failingRename returns a rename function that fails its first failures calls with
+// err and then renames with os.Rename. Every call is counted in calls.
+func failingRename(failures int, err error, calls *int) func(string, string) error {
+	return func(oldPath, newPath string) error {
+		*calls++
+		if *calls <= failures {
+			return err
+		}
+		return os.Rename(oldPath, newPath)
+	}
+}
+
+// assertOnlyEntry asserts that dir holds exactly one entry, named name.
+func assertOnlyEntry(t *testing.T, dir, name string) {
+	t.Helper()
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	assert.Equal(t, []string{name}, names)
 }

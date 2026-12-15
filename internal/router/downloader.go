@@ -34,6 +34,15 @@ const (
 
 	// downloadTimeout is the HTTP client timeout for downloading release artifacts.
 	downloadTimeout = 5 * time.Minute
+
+	// renameAttempts is how many times installAtomic tries the rename. On Windows,
+	// replacing a file that antivirus or the indexer holds open fails briefly with
+	// a sharing violation or access denied.
+	renameAttempts = 5
+
+	// renameFirstRetryDelay is the wait before the second rename attempt. It
+	// doubles for each later attempt, so all retries wait 150 ms in total.
+	renameFirstRetryDelay = 10 * time.Millisecond
 )
 
 // errKeptExistingBinary marks an installAtomic result where the rename failed but
@@ -47,6 +56,7 @@ type Downloader struct {
 	targetDir  string
 	checksums  map[string]string
 	goos       string
+	rename     func(oldpath, newpath string) error
 	httpClient *http.Client
 	mu         sync.Mutex
 	logger     zerolog.Logger
@@ -59,6 +69,7 @@ func NewDownloader(version, targetDir string, logger zerolog.Logger) *Downloader
 		baseURL:   defaultBaseURL,
 		targetDir: targetDir,
 		goos:      runtime.GOOS,
+		rename:    os.Rename,
 		httpClient: &http.Client{
 			Timeout: downloadTimeout,
 		},
@@ -404,7 +415,7 @@ func (d *Downloader) extractTarEntry(r io.Reader, region, baseName string, size 
 		return "", err
 	}
 
-	destPath, err := installAtomic(tmpPath, filepath.Join(d.targetDir, baseName), os.Rename)
+	destPath, err := installAtomic(tmpPath, filepath.Join(d.targetDir, baseName), d.rename)
 	if errors.Is(err, errKeptExistingBinary) {
 		d.logger.Warn().
 			Err(err).
@@ -419,8 +430,10 @@ func (d *Downloader) extractTarEntry(r io.Reader, region, baseName string, size 
 // installAtomic makes the closed temp file tmpPath executable and renames it to
 // destPath, so readers see either the old binary or the complete new one.
 //
-// If the rename fails while destPath is already a non-empty regular file, the
-// existing binary is kept: installAtomic returns destPath with an error that
+// A failed rename is retried renameAttempts times with a short doubling delay,
+// because on Windows a file briefly held open by antivirus cannot be replaced.
+// If the rename still fails while destPath is already a non-empty regular file,
+// the existing binary is kept: installAtomic returns destPath with an error that
 // wraps errKeptExistingBinary and the rename error, so the caller can log it and
 // go on. On Windows a running binary cannot be replaced, and another router
 // process may have installed the same binary first. In every other failure it
@@ -433,7 +446,7 @@ func installAtomic(tmpPath, destPath string, rename func(string, string) error) 
 		return "", fmt.Errorf("failed to set executable permission: %w", err)
 	}
 
-	renameErr := rename(tmpPath, destPath)
+	renameErr := renameWithRetry(tmpPath, destPath, rename)
 	if renameErr == nil {
 		return destPath, nil
 	}
@@ -443,6 +456,21 @@ func installAtomic(tmpPath, destPath string, rename func(string, string) error) 
 		return destPath, fmt.Errorf("%w: %w", errKeptExistingBinary, renameErr)
 	}
 	return "", fmt.Errorf("failed to install binary: %w", renameErr)
+}
+
+// renameWithRetry calls rename up to renameAttempts times, waiting
+// renameFirstRetryDelay before the first retry and doubling the wait after
+// each one. It returns the last error.
+func renameWithRetry(oldPath, newPath string, rename func(string, string) error) error {
+	delay := renameFirstRetryDelay
+	var err error
+	for attempt := 1; ; attempt++ {
+		if err = rename(oldPath, newPath); err == nil || attempt == renameAttempts {
+			return err
+		}
+		time.Sleep(delay)
+		delay *= 2
+	}
 }
 
 // titleCase returns the string with the first letter capitalized (for OS naming in GitHub releases).
