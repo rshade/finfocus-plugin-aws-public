@@ -36,14 +36,13 @@ import (
 const (
 	// CCF grid factors URL - the AWS emissions factors CSV with the columns
 	// Region, Country, NERC Region, CO2e (metric ton/kWh), Source.
-	ccfGridFactorsURL = "https://raw.githubusercontent.com/cloud-carbon-footprint/cloud-carbon-coefficients/main/data/grid-emissions-factors-aws.csv"
+	// Pinned to a commit so a changed upstream cannot alter the output unreviewed;
+	// move the SHA when deliberately taking a newer CCF dataset.
+	ccfGridFactorsURL = "https://raw.githubusercontent.com/cloud-carbon-footprint/cloud-carbon-coefficients/ae12c382a786f986e9409c9d6b9ef12f8555174c/data/grid-emissions-factors-aws.csv"
 
-	// Fallback: EPA eGRID data for US regions
-	// https://www.epa.gov/egrid/power-profiler
-
-	// Valid range for grid factors (metric tons CO2e per kWh).
-	minValidFactor = 0.0        // Some regions like Iceland have near-zero carbon grids
-	maxValidFactor = 2.0        // No grid should exceed 2 metric tons CO2e per kWh
+	// Valid range for grid factors (metric tons CO2e per kWh); zero is rejected.
+	maxValidFactor = 2.0 // No grid should exceed 2 metric tons CO2e per kWh
+	factorUnit     = "metric ton/kwh"
 	defaultFactor  = 0.00039278 // Global average
 
 	// Template for generating grid_factors.go.
@@ -125,59 +124,69 @@ type GridFactor struct {
 }
 
 func main() {
-	dryRun := flag.Bool("dry-run", false, "Print changes without writing to file")
-	validate := flag.Bool("validate", true, "Validate fetched values are within expected range")
+	dryRun := flag.Bool("dry-run", false, "Print the generated file without writing it")
 	output := flag.String("output", "./internal/carbon/grid_factors.go", "Path to grid_factors.go")
 	flag.Parse()
 
+	target := *output
+	if *dryRun {
+		target = dryRunOutput
+	}
+	if err := fetchAndRun(target); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\nNothing was written.\n", err)
+		os.Exit(1)
+	}
+}
+
+// fetchAndRun downloads the pinned CSV and passes it to run.
+func fetchAndRun(output string) error {
 	fmt.Println("Fetching Cloud Carbon Footprint grid emission factors...")
 	fmt.Printf("Source: %s\n", ccfGridFactorsURL)
 
-	factors, err := fetchGridFactors()
-	if errors.Is(err, errUnsafeCSV) {
-		fmt.Fprintf(os.Stderr, "Refusing to generate from untrusted CSV: %v\n", err)
-		os.Exit(1)
-	}
+	body, err := fetchCSV()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error fetching grid factors: %v\n", err)
-		fmt.Println("Using default/existing values instead...")
-		factors = getDefaultFactors()
+		return fmt.Errorf("fetching grid factors: %w", err)
 	}
+	defer func() { _ = body.Close() }()
 
-	if *validate {
-		if valErr := validateFactors(factors); valErr != nil {
-			fmt.Fprintf(os.Stderr, "Validation error: %v\n", valErr)
-			os.Exit(1)
-		}
-		fmt.Println("Validation passed")
-	}
-
-	// Generate the file content
-	content, err := generateGridFactorsFile(factors)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating file: %v\n", err)
-		os.Exit(1)
-	}
-
-	if *dryRun {
-		fmt.Println("\n--- Dry run output ---")
-		fmt.Println(content)
-		return
-	}
-
-	// Write the file (0o644 is intentional: generated Go source needs read permission for go build).
-	//nolint:gosec // G306: generated Go source file needs 0o644 for go build
-	if writeErr := os.WriteFile(*output, []byte(content), 0o644); writeErr != nil {
-		fmt.Fprintf(os.Stderr, "Error writing file: %v\n", writeErr)
-		os.Exit(1)
-	}
-
-	fmt.Printf("Updated %s with %d regions\n", *output, len(factors))
-	fmt.Println("Run 'go test ./internal/carbon/...' to verify the changes")
+	return run(body, output)
 }
 
-// fetchGridFactors fetches grid emission factors from CCF repository.
-func fetchGridFactors() ([]GridFactor, error) {
+// dryRunOutput is the run target that prints the generated file to stdout.
+const dryRunOutput = "-"
+
+// run parses the CSV from src, validates it, and writes the generated file to
+// output ("-" prints to stdout). It fails closed: on any error nothing is
+// written, so a bad or incomplete source never produces a partial table.
+func run(src io.Reader, output string) error {
+	factors, err := parseGridFactorsCSV(src)
+	if err != nil {
+		return err
+	}
+
+	content, err := generateGridFactorsFile(factors)
+	if err != nil {
+		return err
+	}
+
+	if output == dryRunOutput {
+		fmt.Println(content)
+		return nil
+	}
+
+	// 0o644 is intentional: generated Go source needs read permission for go build.
+	//nolint:gosec // G306: generated Go source file needs 0o644 for go build
+	if err = os.WriteFile(output, []byte(content), 0o644); err != nil {
+		return fmt.Errorf("failed to write %s: %w", output, err)
+	}
+
+	fmt.Printf("Updated %s with %d regions\n", output, len(factors))
+	fmt.Println("Run 'go test ./internal/carbon/...' to verify the changes")
+	return nil
+}
+
+// fetchCSV downloads the CCF CSV and returns its body; the caller closes it.
+func fetchCSV() (io.ReadCloser, error) {
 	client := &http.Client{Timeout: 30 * time.Second}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -192,14 +201,13 @@ func fetchGridFactors() ([]GridFactor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch grid factors: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		// If the CCF endpoint doesn't exist, use defaults
+		_ = resp.Body.Close()
 		return nil, fmt.Errorf("unexpected status: %d", resp.StatusCode)
 	}
 
-	return parseGridFactorsCSV(resp.Body)
+	return resp.Body, nil
 }
 
 // parseGridFactorsCSV parses the CCF AWS grid emissions CSV and returns the
@@ -213,11 +221,14 @@ func parseGridFactorsCSV(r io.Reader) ([]GridFactor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read CSV header: %w", err)
 	}
-	if len(header) < 4 || !strings.EqualFold(strings.TrimSpace(header[0]), "Region") {
-		return nil, fmt.Errorf("unexpected CSV header: %v", header)
+	if len(header) < 4 ||
+		!strings.EqualFold(strings.TrimSpace(header[0]), "Region") ||
+		!strings.Contains(strings.ToLower(header[3]), factorUnit) {
+		return nil, fmt.Errorf("unexpected CSV header (want Region ... CO2e (%s)): %v", factorUnit, header)
 	}
 
 	var factors []GridFactor
+	seen := make(map[string]bool)
 	for {
 		row, readErr := reader.Read()
 		if errors.Is(readErr, io.EOF) {
@@ -233,12 +244,33 @@ func parseGridFactorsCSV(r io.Reader) ([]GridFactor, error) {
 		if rowErr != nil {
 			return nil, rowErr
 		}
-		if ok {
-			factors = append(factors, gf)
+		if !ok {
+			continue
 		}
+		if seen[gf.Region] {
+			return nil, fmt.Errorf("duplicate row for region %s", gf.Region)
+		}
+		seen[gf.Region] = true
+		factors = append(factors, gf)
+	}
+
+	if missing := missingRegions(seen); len(missing) > 0 {
+		return nil, fmt.Errorf("CSV has no usable row for: %s", strings.Join(missing, ", "))
 	}
 
 	return factors, nil
+}
+
+// missingRegions returns the sorted AWSRegionMapping regions absent from seen.
+func missingRegions(seen map[string]bool) []string {
+	var missing []string
+	for region := range AWSRegionMapping {
+		if !seen[region] {
+			missing = append(missing, region)
+		}
+	}
+	sort.Strings(missing)
+	return missing
 }
 
 // gridFactorFromRow validates one CSV row and converts it to a GridFactor. The
@@ -261,52 +293,15 @@ func gridFactorFromRow(row []string) (GridFactor, bool, error) {
 	if math.IsNaN(factor) || math.IsInf(factor, 0) {
 		return GridFactor{}, false, fmt.Errorf("%w: region %s: non-finite factor %q", errUnsafeCSV, region, row[3])
 	}
+	if factor <= 0 || factor > maxValidFactor {
+		return GridFactor{}, false, fmt.Errorf(
+			"region %s: factor %v is outside (0, %v] %s", region, factor, maxValidFactor, factorUnit)
+	}
 	note := strings.TrimSpace(row[2])
 	if !notePattern.MatchString(note) {
 		return GridFactor{}, false, fmt.Errorf("%w: region %s: NERC Region field %q", errUnsafeCSV, region, note)
 	}
 	return GridFactor{Region: region, Factor: factor, Location: info.location, Note: note}, true, nil
-}
-
-// getDefaultFactors returns the default/current grid factors.
-// This is used as a fallback if the CCF endpoint is unavailable.
-func getDefaultFactors() []GridFactor {
-	return []GridFactor{
-		{Region: "us-east-1", Factor: 0.000415755, Location: "Virginia", Note: "SERC"},
-		{Region: "us-east-2", Factor: 0.000440187, Location: "Ohio", Note: "RFC"},
-		{Region: "us-west-1", Factor: 0.000350861, Location: "N. California", Note: "WECC"},
-		{Region: "us-west-2", Factor: 0.000350861, Location: "Oregon", Note: "WECC"},
-		{Region: "us-gov-east-1", Factor: 0.000415755, Location: "GovCloud (US-East)", Note: "SERC"},
-		{Region: "us-gov-west-1", Factor: 0.000350861, Location: "GovCloud (US-West)", Note: "WECC"},
-		{Region: "ca-central-1", Factor: 0.00013, Location: "Canada", Note: ""},
-		{Region: "eu-west-1", Factor: 0.000316, Location: "Ireland", Note: ""},
-		{Region: "eu-north-1", Factor: 0.000008, Location: "Sweden", Note: "very low carbon"},
-		{Region: "ap-southeast-1", Factor: 0.0004085, Location: "Singapore", Note: ""},
-		{Region: "ap-southeast-2", Factor: 0.00079, Location: "Sydney", Note: ""},
-		{Region: "ap-northeast-1", Factor: 0.000506, Location: "Tokyo", Note: ""},
-		{Region: "ap-south-1", Factor: 0.000708, Location: "Mumbai", Note: ""},
-		{Region: "sa-east-1", Factor: 0.000074, Location: "São Paulo", Note: "very low carbon"},
-	}
-}
-
-// validateFactors validates that all factors are within expected range.
-func validateFactors(factors []GridFactor) error {
-	var errors []string
-
-	for _, f := range factors {
-		if f.Factor < minValidFactor || f.Factor > maxValidFactor {
-			errors = append(errors, fmt.Sprintf(
-				"%s: factor %.8f is outside valid range [%.4f, %.4f]",
-				f.Region, f.Factor, minValidFactor, maxValidFactor,
-			))
-		}
-	}
-
-	if len(errors) > 0 {
-		return fmt.Errorf("validation failed:\n%s", strings.Join(errors, "\n"))
-	}
-
-	return nil
 }
 
 // generateGridFactorsFile generates the grid_factors.go file content.

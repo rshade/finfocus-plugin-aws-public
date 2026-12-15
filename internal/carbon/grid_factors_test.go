@@ -2,14 +2,14 @@ package carbon
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
+
+	"github.com/rshade/finfocus-plugin-aws-public/internal/regionsconfig"
 )
 
 // TestGridEmissionFactors_AllWithinValidRange validates that all grid emission factors
@@ -235,15 +235,8 @@ func TestGridEmissionFactors_Precision(t *testing.T) {
 // regions, has an explicit entry in GridEmissionFactors. A missing entry would
 // silently fall back to DefaultGridFactor and misreport carbon for that region.
 func TestGridFactors_CoverRegionsYAML(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "pricing", "regions.yaml"))
-	require.NoError(t, err, "regions.yaml must be readable")
-
-	var catalog struct {
-		Regions []struct {
-			Name string `yaml:"name"`
-		} `yaml:"regions"`
-	}
-	require.NoError(t, yaml.Unmarshal(data, &catalog))
+	catalog, err := regionsconfig.Load(filepath.Join("..", "pricing", "regions.yaml"))
+	require.NoError(t, err, "regions.yaml must load")
 	require.NotEmpty(t, catalog.Regions)
 
 	for _, r := range catalog.Regions {
