@@ -14,14 +14,11 @@ security overhead of cloud credentials.
   - [ ] #524 Build release regions in a per-region matrix and publish from
     one job; unblocked now that #523 has shipped the pull request matrix [M]
 - **[Ready] Router Hardening:**
-  - [ ] #536 Concurrent cold starts that share one HOME race on the region
-    binary download and return partial or zero totals; write downloads
-    atomically or lock per region. Fix before #351, which would turn the
-    partial writes into checksum failures [M]
   - [ ] #351 Re-enable strict checksum verification for region binary
     downloads [S]
     - Unblocked: v0.1.9 `checksums.txt` is clean (66 entries, no `./`
-      prefix).
+      prefix), and #536 ended the concurrent writes that strict checks
+      would have turned into checksum failures.
   - [ ] #396 Make runtime region-binary downloads visible (startup warning,
     documented `FINFOCUS_PLUGIN_OFFLINE`) and plan offline-by-default;
     depends on #351 [M]
@@ -90,6 +87,7 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #536 `router`: concurrent cold starts install region binaries atomically. Closed 2026-12-15. [M]
 - [x] #287 `build`: `regions.yaml` is the only region list; scripts read it. Closed 2026-12-14. [M]
 - [x] `plugin`: `aws-native:` type tokens priced through their `aws:` twins. [M]
 - [x] `plugin`: each service claims only the resource types its estimator prices. [M]
