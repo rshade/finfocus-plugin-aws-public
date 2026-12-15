@@ -20,13 +20,21 @@ fail() {
 	failures=$((failures + 1))
 }
 
-while IFS=, read -r id name _; do
-	if out="$(bash ./scripts/region-tag.sh "$name" 2>&1)" && [ "$out" = "$id" ]; then
-		pass "region-tag.sh $name prints $id"
-	else
-		fail "region-tag.sh $name printed \"$out\", want $id"
-	fi
-done < <(cd tools/parse-regions && go run . -config ../../internal/pricing/regions.yaml -format csv)
+if ! expected="$(cd tools/parse-regions && go run . -config ../../internal/pricing/regions.yaml -format csv)"; then
+	fail "parse-regions could not read internal/pricing/regions.yaml"
+	expected=""
+elif [ -z "$expected" ]; then
+	fail "parse-regions printed no regions for internal/pricing/regions.yaml"
+fi
+if [ -n "$expected" ]; then
+	while IFS=, read -r id name _; do
+		if out="$(bash ./scripts/region-tag.sh "$name" 2>&1 </dev/null)" && [ "$out" = "$id" ]; then
+			pass "region-tag.sh $name prints $id"
+		else
+			fail "region-tag.sh $name printed \"$out\", want $id"
+		fi
+	done <<<"$expected"
+fi
 
 if out="$(bash ./scripts/region-tag.sh xx-nowhere-1 2>&1)"; then
 	fail "region-tag.sh xx-nowhere-1 succeeded: $out"

@@ -35,6 +35,11 @@ region_mappings_load() {
 		return 1
 	fi
 
+	if [ -z "$csv" ]; then
+		echo "ERROR: no regions in $config" >&2
+		return 1
+	fi
+
 	local id name tag extra
 	while IFS=, read -r id name tag extra; do
 		if [ -z "$id" ] || [ -z "$name" ] || [ -z "$tag" ] || [ -n "$extra" ]; then
