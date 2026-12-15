@@ -579,6 +579,12 @@ data/
 
 **The plugin uses Go build tags to embed region-specific AWS pricing data. This is CRITICAL for production.**
 
+Region-to-tag mappings live only in `internal/pricing/regions.yaml`. The
+scripts (`scripts/region-tag.sh`, `build-region.sh`, `release-region.sh`) read
+it through `scripts/lib/region-mappings.sh`, and `make verify-region-mappings`
+(part of `make lint`) fails if a script or the Makefile carries its own table.
+Adding a region needs no script edit.
+
 ### How It Works
 
 The plugin has 12 region-specific embed files in `internal/pricing/`:

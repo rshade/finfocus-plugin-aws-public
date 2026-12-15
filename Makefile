@@ -70,6 +70,10 @@ verify-regions: ## Verify region configuration and generated files
 	@echo "Verifying region configuration..."
 	@./scripts/verify-regions.sh
 
+.PHONY: verify-region-mappings
+verify-region-mappings: ## Verify no script carries its own region table
+	@bash ./scripts/verify-region-mappings.sh
+
 .PHONY: verify-embeds
 verify-embeds: ## Verify embed template and fallback have matching variables
 	@echo "Verifying embed template and fallback sync..."
@@ -92,7 +96,7 @@ verify-embeds: ## Verify embed template and fallback have matching variables
 	@echo "✓ Embed template and fallback are in sync"
 
 .PHONY: lint
-lint: verify-embeds ## Run golangci-lint (includes embed verification)
+lint: verify-embeds verify-region-mappings ## Run golangci-lint (includes embed and region mapping verification)
 	@echo "Running linter..."
 	@golangci-lint run --allow-parallel-runners ./...
 
@@ -122,6 +126,7 @@ test: ## Run all tests
 	@bash ./scripts/build-region_test.sh
 	@bash ./scripts/verify-region-binaries_test.sh
 	@bash ./scripts/verify-regions_test.sh
+	@bash ./scripts/region-mappings_test.sh
 
 .PHONY: test-race
 test-race: ## Run pricing tests with the race detector (fallback embed unless RACE_TAGS is set)
