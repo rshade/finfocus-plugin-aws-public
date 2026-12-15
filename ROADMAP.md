@@ -51,10 +51,8 @@ security overhead of cloud credentials.
 - **[Researching] Cross-Service Recommendations:** Static lookup logic to
   suggest move-to-managed alternatives (e.g., self-managed DB on EC2 -> RDS)
   based on Resource Tags.
-- **[Planned] Additional Regions:** Expansion to include GovCloud
-  (us-gov-west-1, us-gov-east-1) and specialized regions (Beijing/Ningxia,
-  EU-North-1) as public pricing data parity allows. Infrastructure exists but
-  regions.yaml catalog incomplete (#271, #272) [M]
+- **[Planned] Additional Regions:** Expansion to specialized regions
+  (Beijing/Ningxia, EU-North-1) as public pricing data parity allows [M]
 - **[Planned] Forecasting Intelligence:**
   - **Growth Hints:** Implement logic to return `GrowthType` (Linear) for
     accumulation-based resources (S3, ECR, Backup) to support Core forecasting.
@@ -87,6 +85,8 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #271 `region`: us-gov-west-1 (GovCloud) region binary and pricing. Closed 2026-12-15. [M]
+- [x] #272 `region`: us-gov-east-1 (GovCloud) region binary and pricing. Closed 2026-12-15. [M]
 - [x] #524 `release`: regions built in parallel jobs, published from one job. Closed 2026-12-15. [M]
 - [x] #287 `build`: `regions.yaml` is the only region list; scripts read it. Closed 2026-12-14. [M]
 - [x] `plugin`: `aws-native:` type tokens priced through their `aws:` twins. [M]

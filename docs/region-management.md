@@ -96,6 +96,21 @@ Contains build blocks for all regions with appropriate build tags and settings.
 - **Tag**: Must follow `region_{id}` pattern
 - **Pricing Data**: Must exist for the region
 
+### GovCloud Regions
+
+`us-gov-west-1` (`region_govw1`) and `us-gov-east-1` (`region_gove1`) are in
+`regions.yaml` like any other region. AWS publishes smaller GovCloud price
+lists, so the embedded-data size floors differ for these two tags:
+
+- EC2 product count: at least 40,000 for every region
+- RDS, EKS and S3 data size: 3MB, 300KB and 120KB in the GovCloud builds,
+  against 4MB, 400KB and 200KB elsewhere
+  (`internal/pricing/embed_floors_gov_test.go`)
+
+The GovCloud embed files are not generated from the template, so a new
+`raw*JSON` variable must be added to `embed_govw1.go` and `embed_gove1.go` by
+hand.
+
 ## Build System
 
 ### Makefile Targets

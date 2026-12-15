@@ -120,6 +120,11 @@ Each region has its own binary to minimize size and ensure accurate pricing:
 
 - `finfocus-plugin-aws-public-sa-east-1` (South America - São Paulo)
 
+**GovCloud Regions:**
+
+- `finfocus-plugin-aws-public-us-gov-west-1` (AWS GovCloud - US-West)
+- `finfocus-plugin-aws-public-us-gov-east-1` (AWS GovCloud - US-East)
+
 ### Cost Estimation
 
 **EC2 Instances:**
@@ -400,14 +405,15 @@ go build -tags region_use1 -o finfocus-plugin-aws-public-us-east-1 \
 ### Using GoReleaser
 
 ```bash
-# Generate pricing data for all supported regions (10 regions)
+# Generate pricing data for all supported regions (12 regions)
 go run ./tools/generate-pricing \
   --regions us-east-1,us-west-1,us-west-2,eu-west-1,\
 ap-southeast-1,ap-southeast-2,ap-northeast-1,\
-ap-south-1,ca-central-1,sa-east-1 \
+ap-south-1,ca-central-1,sa-east-1,\
+us-gov-west-1,us-gov-east-1 \
   --out-dir ./internal/pricing/data
 
-# Build all region binaries (10 regions × 3 OS × 2 architectures)
+# Build all region binaries (12 regions × 3 OS × 2 architectures)
 goreleaser build --snapshot --clean
 ```
 

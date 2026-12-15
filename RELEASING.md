@@ -84,7 +84,7 @@ The workflow then:
    `checksums.txt` to the release in one step
 
 **Total assets**: regions × 6 + 6 router archives, plus `checksums.txt`
-(67 for 10 regions)
+(79 for 12 regions)
 
 ### 5. Verify Release
 
@@ -103,7 +103,7 @@ tar -xzf finfocus-plugin-aws-public_X.Y.Z_Linux_x86_64_us-east-1.tar.gz
 
 **Post-Release Checklist**:
 
-- [ ] Verify GitHub Release has every archive plus `checksums.txt` (67 for 10 regions)
+- [ ] Verify GitHub Release has every archive plus `checksums.txt` (79 for 12 regions)
 - [ ] Download and smoke test at least one binary per OS
 - [ ] Confirm checksums.txt is present
 - [ ] Verify CHANGELOG.md is updated on main branch
