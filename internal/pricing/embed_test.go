@@ -23,27 +23,18 @@ import (
 //	us-east-1 (largest): EC2: 151 MB, RDS: 6.8 MB, Lambda: 445 KB
 //	us-west-1 (smaller): EC2:  87 MB, RDS: 4.4 MB, Lambda:  27 KB
 //
+// RDS, EKS and S3 floors live in embed_floors_test.go (commercial) and
+// embed_floors_gov_test.go (GovCloud).
+//
 // DO NOT reduce these thresholds without explicit approval.
 const (
 	// EC2: Largest service, contains compute instances + EBS storage
 	// us-east-1: ~154MB, us-west-1: ~87MB (smallest region)
 	minEC2Size = 80_000_000 // 80MB minimum (T035) - supports smaller regions
 
-	// RDS: Database instances and storage
-	// us-east-1: ~7MB, us-west-1: ~4.4MB (smallest region)
-	minRDSSize = 4_000_000 // 4MB minimum (T036) - supports smaller regions
-
-	// EKS: Cluster management fees
-	// Full us-east-1: ~772KB, us-west-1: ~515KB
-	minEKSSize = 400_000 // 400KB minimum (T037) - supports smaller regions
-
 	// Lambda: Serverless compute pricing
 	// us-east-1: ~445KB, us-west-1: ~27KB (much smaller, fewer configurations)
 	minLambdaSize = 20_000 // 20KB minimum (T038) - supports smaller regions
-
-	// S3: Storage classes and tiers
-	// Full us-east-1: ~306KB, consistent across regions
-	minS3Size = 200_000 // 200KB minimum (T039)
 
 	// DynamoDB: NoSQL throughput and storage
 	// Full us-east-1: ~22KB (small but valid)
@@ -66,7 +57,7 @@ func TestEmbeddedData_EC2Size(t *testing.T) {
 	size := len(rawEC2JSON)
 	if size < minEC2Size {
 		t.Fatalf("❌ CRITICAL: EC2 pricing data too small (%d bytes, %.1f MB)\n"+
-			"Expected: > %d bytes (80MB) for OnDemand pricing data\n"+
+			"Expected: > %d bytes for OnDemand pricing data\n"+
 			"This indicates EC2 data is being filtered incorrectly.\n"+
 			"FIX: Check tools/generate-pricing/main.go",
 			size, float64(size)/1_000_000, minEC2Size)
@@ -79,7 +70,7 @@ func TestEmbeddedData_RDSSize(t *testing.T) {
 	size := len(rawRDSJSON)
 	if size < minRDSSize {
 		t.Fatalf("❌ RDS pricing data too small (%d bytes, %.1f MB)\n"+
-			"Expected: > %d bytes (5MB)",
+			"Expected: > %d bytes",
 			size, float64(size)/1_000_000, minRDSSize)
 	}
 	t.Logf("✓ RDS pricing data size: %d bytes (%.1f MB)", size, float64(size)/1_000_000)
@@ -90,7 +81,7 @@ func TestEmbeddedData_EKSSize(t *testing.T) {
 	size := len(rawEKSJSON)
 	if size < minEKSSize {
 		t.Fatalf("❌ EKS pricing data too small (%d bytes, %.1f KB)\n"+
-			"Expected: > %d bytes (500KB)",
+			"Expected: > %d bytes",
 			size, float64(size)/1_000, minEKSSize)
 	}
 	t.Logf("✓ EKS pricing data size: %d bytes (%.1f KB)", size, float64(size)/1_000)
@@ -101,7 +92,7 @@ func TestEmbeddedData_LambdaSize(t *testing.T) {
 	size := len(rawLambdaJSON)
 	if size < minLambdaSize {
 		t.Fatalf("❌ Lambda pricing data too small (%d bytes, %.1f KB)\n"+
-			"Expected: > %d bytes (300KB)",
+			"Expected: > %d bytes",
 			size, float64(size)/1_000, minLambdaSize)
 	}
 	t.Logf("✓ Lambda pricing data size: %d bytes (%.1f KB)", size, float64(size)/1_000)
@@ -112,7 +103,7 @@ func TestEmbeddedData_S3Size(t *testing.T) {
 	size := len(rawS3JSON)
 	if size < minS3Size {
 		t.Fatalf("❌ S3 pricing data too small (%d bytes, %.1f KB)\n"+
-			"Expected: > %d bytes (200KB)",
+			"Expected: > %d bytes",
 			size, float64(size)/1_000, minS3Size)
 	}
 	t.Logf("✓ S3 pricing data size: %d bytes (%.1f KB)", size, float64(size)/1_000)
@@ -123,7 +114,7 @@ func TestEmbeddedData_DynamoDBSize(t *testing.T) {
 	size := len(rawDynamoDBJSON)
 	if size < minDynamoDBSize {
 		t.Fatalf("❌ DynamoDB pricing data too small (%d bytes, %.1f KB)\n"+
-			"Expected: > %d bytes (10KB)",
+			"Expected: > %d bytes",
 			size, float64(size)/1_000, minDynamoDBSize)
 	}
 	t.Logf("✓ DynamoDB pricing data size: %d bytes (%.1f KB)", size, float64(size)/1_000)
@@ -134,7 +125,7 @@ func TestEmbeddedData_ELBSize(t *testing.T) {
 	size := len(rawELBJSON)
 	if size < minELBSize {
 		t.Fatalf("❌ ELB pricing data too small (%d bytes, %.1f KB)\n"+
-			"Expected: > %d bytes (8KB)",
+			"Expected: > %d bytes",
 			size, float64(size)/1_000, minELBSize)
 	}
 	t.Logf("✓ ELB pricing data size: %d bytes (%.1f KB)", size, float64(size)/1_000)
@@ -145,7 +136,7 @@ func TestEmbeddedData_EFSSize(t *testing.T) {
 	size := len(rawEFSJSON)
 	if size < minEFSSize {
 		t.Fatalf("❌ EFS pricing data too small (%d bytes, %.1f KB)\n"+
-			"Expected: > %d bytes (10KB)",
+			"Expected: > %d bytes",
 			size, float64(size)/1_000, minEFSSize)
 	}
 	t.Logf("✓ EFS pricing data size: %d bytes (%.1f KB)", size, float64(size)/1_000)

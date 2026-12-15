@@ -501,6 +501,9 @@ added to `tools/generate-pricing/main.go` that stripped 85% of pricing data:
 
 - `TestEmbeddedData_EC2Size` - Fails if EC2 data < 80MB (v0.0.10 had ~5MB)
 - `TestEmbeddedData_EC2ProductCount` - Fails if < 40,000 (v0.0.10 had ~16,000)
+- RDS, EKS and S3 size floors are 4MB, 400KB and 200KB, except in the GovCloud
+  builds (`region_govw1`, `region_gove1`), which use 3MB, 300KB and 120KB
+  (`internal/pricing/embed_floors_gov_test.go`, owner-approved 2026-12-15)
 
 **If you need to change `tools/generate-pricing/main.go`:**
 
