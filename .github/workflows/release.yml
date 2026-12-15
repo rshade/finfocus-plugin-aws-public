@@ -23,17 +23,19 @@ permissions:
   contents: read
 
 # A second run for the same tag waits instead of cancelling one that may be
-# uploading.
+# uploading. A newly queued run replaces a pending one in the same group, so
+# dry runs get their own group and cannot displace a queued real release.
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.tag || github.event.release.tag_name }}
+  group: ${{ github.workflow }}-${{ inputs.tag || github.event.release.tag_name }}-${{ inputs.dry_run && 'dry' || 'real' }}
   cancel-in-progress: false
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
 
-# Every job checks out the tag, so the region list and the build scripts
-# are the ones of the release being built. Only publish can write to the
-# release; the build jobs get no token.
+# Every build job checks out the tag, so the region list and the build
+# scripts are the ones of the release being built. Only publish can write to
+# the release. The build jobs get a read-only token, and their checkouts do
+# not persist it: GoReleaser reads the tags from the local clone.
 jobs:
   plan:
     name: Plan regions
@@ -53,6 +55,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -96,6 +99,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
 
       # Each region compiles its own large pricing package, so a build cache
       # would not be reused.
@@ -150,6 +154,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -208,12 +213,25 @@ jobs:
           name: router
           path: dist
 
-      - name: Check archive count
+      - name: Check archive versions and count
         env:
           REGIONS: ${{ needs.plan.outputs.regions }}
         run: |
           shopt -s nullglob
           archives=(dist/*.tar.gz dist/*.zip)
+          version="${RELEASE_TAG#v}"
+          wrong=()
+          for f in "${archives[@]}"; do
+            case "$(basename "$f")" in
+              *"_${version}_"*) ;;
+              *) wrong+=("$(basename "$f")") ;;
+            esac
+          done
+          if [ "${#wrong[@]}" -gt 0 ]; then
+            printf '  %s\n' "${wrong[@]}"
+            echo "::error::${#wrong[@]} archives do not carry version $version from tag $RELEASE_TAG"
+            exit 1
+          fi
           region_count="$(jq length <<<"$REGIONS")"
           expected=$((region_count * 6 + 6))
           echo "Found ${#archives[@]} archives; expected $expected ($region_count regions x 6 + 6 router)"
