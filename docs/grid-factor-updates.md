@@ -60,20 +60,30 @@ provides authoritative regional emission data.
 ### Step 1: Run the Update Tool
 
 ```bash
-# Dry run to preview changes
+# Dry run to print the generated file without writing it
 go run ./tools/update-grid-factors --dry-run
 
 # Apply updates
 go run ./tools/update-grid-factors --output ./internal/carbon/grid_factors.go
 ```
 
+The tool reads the CSV at the commit pinned in `ccfGridFactorsURL`, so a newer
+CCF dataset is taken by changing that SHA deliberately. A region must be in
+`AWSRegionMapping` to be written, and every mapped region must have a row.
+
 ### Step 2: Validate the Updates
 
-The tool performs automatic validation:
+The tool validates the CSV and **fails closed**: on any problem it exits
+non-zero and writes nothing. There is no fallback to built-in values, so an
+offline or broken run leaves `grid_factors.go` untouched. It rejects:
 
-- All factors must be in range 0.0 to 2.0 metric tons CO2e/kWh
-- Known regions must have non-zero values
-- Format must match expected Go code
+- A fetch error, non-200 response, or missing or renamed CSV header (the factor
+  column must be labeled `metric ton/kWh`)
+- A factor that is not a number, or is outside the range above 0 and up to 2.0
+  metric tons CO2e/kWh
+- A duplicate row for a region, or a region the tool maps that has no row
+- Region or NERC region text outside a conservative character set, because it
+  is written into the generated file
 
 Additionally, run the validation tests:
 
@@ -103,13 +113,13 @@ make test
 
 ### Step 5: Update Data Vintage
 
-The `grid_factors.go` file includes a data vintage comment:
+The tool writes the data vintage comment from the current year:
 
 ```go
-// Data vintage: 2024 (update annually from CCF repository)
+// Data vintage: 2026 (update annually using: go run ./tools/update-grid-factors)
 ```
 
-Update this to the current year.
+Check that it names the year of the update.
 
 ### Step 6: Commit and Release
 
@@ -151,15 +161,17 @@ Ensure you:
 
 ### Tool Cannot Fetch Data
 
-If the CCF repository is unavailable:
+If the CCF repository is unavailable, the tool exits with an error and leaves
+the file unchanged. Then:
 
-1. Check if the URL has changed: `https://github.com/cloud-carbon-footprint/cloud-carbon-coefficients`
-2. Use cached/fallback values (tool provides defaults)
-3. Manually download and parse the data
+1. Check the network and that the commit pinned in `ccfGridFactorsURL`
+   (`tools/update-grid-factors/main.go`) still exists in
+   `https://github.com/cloud-carbon-footprint/cloud-carbon-coefficients`
+2. Retry later, or edit the file manually as described above
 
 ### Validation Fails
 
-If validation fails:
+If the tool rejects the CSV, read the error, which names the region or field:
 
 1. Check if a region has an unusually high value (possible data error)
 2. Verify units are in metric tons (not kg or grams)
