@@ -133,8 +133,8 @@ fails when a script or the Makefile carries its own region table.
 ### Region Builds in Releases
 
 `release.yml` (the `GoReleaser` workflow) builds a release the same way.
-Every job checks out the release tag, so the region list and the scripts are
-the ones of the release being built:
+Every build job checks out the release tag, so the region list and the
+scripts are the ones of the release being built:
 
 1. `Plan regions` reads `regions.yaml` with `tools/parse-regions`
 2. One `Region (<region>)` job per region runs
