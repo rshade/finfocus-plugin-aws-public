@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -584,7 +585,7 @@ func TestDownloader_Download_ZipArchive(t *testing.T) {
 		case "/v1.0.0/checksums.txt":
 			fmt.Fprint(w, checksumContent)
 		case "/v1.0.0/" + archiveName:
-			w.Write(archiveBytes)
+			_, _ = w.Write(archiveBytes)
 		default:
 			t.Errorf("unexpected request: %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -605,11 +606,12 @@ func TestDownloader_Download_ZipArchive(t *testing.T) {
 // TestInstallAtomic verifies how installAtomic installs a temp file and handles a
 // failed rename.
 //
-// A failed rename is accepted only when the destination is already a non-empty
-// regular file: on Windows a running binary cannot be replaced, and another router
-// may have installed the same binary first. An empty file, a missing file, a
-// directory, or a dangling symlink at the destination is an error. In every case the
-// temp file is removed.
+// A failed rename keeps the destination only when it is already a non-empty regular
+// file: on Windows a running binary cannot be replaced, and another router may have
+// installed the same binary first. That result returns the destination with an
+// error wrapping errKeptExistingBinary and the rename error, so the caller can log
+// it. An empty file, a missing file, a directory, or a dangling symlink at the
+// destination returns only the rename error. In every case the temp file is removed.
 //
 // Test workflow:
 //  1. Writes the temp file and sets up the destination for the row
@@ -625,6 +627,7 @@ func TestInstallAtomic(t *testing.T) {
 		setupDest func(t *testing.T, dest string)
 		rename    func(string, string) error
 		wantErr   bool
+		wantKept  bool
 		wantBytes []byte
 	}{
 		{
@@ -639,6 +642,7 @@ func TestInstallAtomic(t *testing.T) {
 				require.NoError(t, os.WriteFile(dest, []byte("running binary"), 0o755))
 			},
 			rename:    failingRename,
+			wantKept:  true,
 			wantBytes: []byte("running binary"),
 		},
 		{
@@ -689,10 +693,16 @@ func TestInstallAtomic(t *testing.T) {
 			assert.NoFileExists(t, tmp, "temp file should be removed")
 			if tt.wantErr {
 				require.ErrorIs(t, err, errRename)
+				assert.NotErrorIs(t, err, errKeptExistingBinary)
 				assert.Empty(t, got)
 				return
 			}
-			require.NoError(t, err)
+			if tt.wantKept {
+				require.ErrorIs(t, err, errKeptExistingBinary)
+				require.ErrorIs(t, err, errRename)
+			} else {
+				require.NoError(t, err)
+			}
 			assert.Equal(t, dest, got)
 			content, readErr := os.ReadFile(dest)
 			require.NoError(t, readErr)
@@ -703,5 +713,77 @@ func TestInstallAtomic(t *testing.T) {
 				assert.NotZero(t, info.Mode()&0o111, "installed binary should be executable")
 			}
 		})
+	}
+}
+
+// TestDownloader_Download_ReplacesBinaryByRename verifies that Download installs a
+// new binary by renaming a new file over the old one, rather than rewriting the
+// installed file in place.
+//
+// Writing in place would let another router exec or read a half-written binary, and
+// would truncate a binary that is running. A rename swaps in a new inode, so a
+// process that already opened the old binary keeps reading the old bytes.
+//
+// Test workflow:
+//  1. Installs an old binary at the destination and records its file identity
+//  2. On non-Windows, keeps a handle open on the old binary (on Windows an open
+//     handle blocks the rename, which would take the keep-existing fallback)
+//  3. Runs a normal Download of a new binary
+//  4. Asserts the destination is a different file with the new bytes, and that the
+//     open handle still reads the old bytes
+func TestDownloader_Download_ReplacesBinaryByRename(t *testing.T) {
+	targetDir := t.TempDir()
+	region := "us-east-1"
+	binaryName := fmt.Sprintf("finfocus-plugin-aws-public-%s", region)
+	dest := filepath.Join(targetDir, binaryName)
+	oldContent := []byte("old binary")
+	newContent := []byte("#!/bin/sh\necho 'new binary'")
+	require.NoError(t, os.WriteFile(dest, oldContent, 0o755))
+	before, err := os.Stat(dest)
+	require.NoError(t, err)
+
+	var oldHandle *os.File
+	if runtime.GOOS != "windows" {
+		oldHandle, err = os.Open(dest)
+		require.NoError(t, err)
+		defer oldHandle.Close()
+	}
+
+	logger := zerolog.New(zerolog.NewTestWriter(t))
+	d := NewDownloader("1.0.0", targetDir, logger)
+	archiveName := d.archiveName(region)
+	archiveBytes := createTestArchive(t, archiveName, binaryName, newContent)
+	sum := sha256.Sum256(archiveBytes)
+	checksumContent := fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), archiveName)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1.0.0/checksums.txt":
+			fmt.Fprint(w, checksumContent)
+		case "/v1.0.0/" + archiveName:
+			_, _ = w.Write(archiveBytes)
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	d.baseURL = server.URL
+
+	path, err := d.Download(context.Background(), region)
+	require.NoError(t, err)
+	assert.Equal(t, dest, path)
+
+	after, err := os.Stat(dest)
+	require.NoError(t, err)
+	assert.False(t, os.SameFile(before, after), "the binary should be replaced by rename, not rewritten in place")
+	content, err := os.ReadFile(dest)
+	require.NoError(t, err)
+	assert.Equal(t, newContent, content)
+
+	if oldHandle != nil {
+		oldBytes, readErr := io.ReadAll(oldHandle)
+		require.NoError(t, readErr)
+		assert.Equal(t, oldContent, oldBytes, "an open handle should still read the old binary")
 	}
 }

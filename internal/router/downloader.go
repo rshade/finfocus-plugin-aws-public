@@ -36,6 +36,10 @@ const (
 	downloadTimeout = 5 * time.Minute
 )
 
+// errKeptExistingBinary marks an installAtomic result where the rename failed but
+// a complete binary was already installed at the destination and is kept.
+var errKeptExistingBinary = errors.New("kept the existing binary")
+
 // Downloader handles binary download, SHA256 verification, and extraction.
 type Downloader struct {
 	version    string
@@ -320,7 +324,7 @@ func (d *Downloader) extractBinaryFromTarGz(tarballPath, region string) (string,
 			continue
 		}
 
-		return d.extractTarEntry(tr, baseName, header.Size)
+		return d.extractTarEntry(tr, region, baseName, header.Size)
 	}
 
 	return "", fmt.Errorf("binary %s not found in archive", expectedBinaryName)
@@ -352,7 +356,7 @@ func (d *Downloader) extractBinaryFromZip(archivePath, region string) (string, e
 		// Safe: UncompressedSize64 is bounded by maxBinarySize (500MB) above,
 		// which fits in int64.
 		entrySize := int64(file.UncompressedSize64)
-		destPath, extractErr := d.extractTarEntry(rc, baseName, entrySize)
+		destPath, extractErr := d.extractTarEntry(rc, region, baseName, entrySize)
 		closeErr := rc.Close()
 		if extractErr != nil {
 			return "", extractErr
@@ -367,8 +371,9 @@ func (d *Downloader) extractBinaryFromZip(archivePath, region string) (string, e
 }
 
 // extractTarEntry writes a single archive entry to a temp file with size limits,
-// then installs it in the target directory with installAtomic.
-func (d *Downloader) extractTarEntry(r io.Reader, baseName string, size int64) (string, error) {
+// then installs it in the target directory with installAtomic. When installAtomic
+// keeps an existing binary, the failed rename is logged and the binary is used.
+func (d *Downloader) extractTarEntry(r io.Reader, region, baseName string, size int64) (string, error) {
 	if size > maxBinarySize {
 		return "", fmt.Errorf("binary %s is too large: %d bytes", baseName, size)
 	}
@@ -399,17 +404,28 @@ func (d *Downloader) extractTarEntry(r io.Reader, baseName string, size int64) (
 		return "", err
 	}
 
-	return installAtomic(tmpPath, filepath.Join(d.targetDir, baseName), os.Rename)
+	destPath, err := installAtomic(tmpPath, filepath.Join(d.targetDir, baseName), os.Rename)
+	if errors.Is(err, errKeptExistingBinary) {
+		d.logger.Warn().
+			Err(err).
+			Str("region", region).
+			Str("path", destPath).
+			Msg("could not replace region binary, using the installed one")
+		return destPath, nil
+	}
+	return destPath, err
 }
 
 // installAtomic makes the closed temp file tmpPath executable and renames it to
 // destPath, so readers see either the old binary or the complete new one.
 //
 // If the rename fails while destPath is already a non-empty regular file, the
-// existing binary is kept and returned. On Windows a running binary cannot be
-// replaced, and another router process may have installed the same binary
-// first. In every other failure the error is returned. tmpPath is always gone
-// when installAtomic returns.
+// existing binary is kept: installAtomic returns destPath with an error that
+// wraps errKeptExistingBinary and the rename error, so the caller can log it and
+// go on. On Windows a running binary cannot be replaced, and another router
+// process may have installed the same binary first. In every other failure it
+// returns an empty path and the rename error. tmpPath is always gone when
+// installAtomic returns.
 func installAtomic(tmpPath, destPath string, rename func(string, string) error) (string, error) {
 	//nolint:gosec // G302: Binary must be executable
 	if err := os.Chmod(tmpPath, 0o755); err != nil {
@@ -424,7 +440,7 @@ func installAtomic(tmpPath, destPath string, rename func(string, string) error) 
 	_ = os.Remove(tmpPath)
 
 	if info, err := os.Lstat(destPath); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
-		return destPath, nil
+		return destPath, fmt.Errorf("%w: %w", errKeptExistingBinary, renameErr)
 	}
 	return "", fmt.Errorf("failed to install binary: %w", renameErr)
 }
