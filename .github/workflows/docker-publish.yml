@@ -18,8 +18,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Only run if GoReleaser succeeded (or if manually triggered)
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # Only run after a GoReleaser run that a release triggered and that succeeded
+    # (or when manually triggered). A push-triggered GoReleaser run must not publish.
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'release') }}
 
     steps:
       # Determine version FIRST, before checkout (needed for ref)
@@ -80,7 +81,17 @@ jobs:
         run: |
           # Wait for release assets to be available (GoReleaser may still be uploading)
           # Required assets: checksums.txt + at least one regional tarball
-          REQUIRED_REGIONS="us-east-1 us-west-2 eu-west-1 ap-southeast-1 ap-southeast-2 ap-northeast-1 ap-south-1 ca-central-1 sa-east-1"
+          # Derived from regions.yaml at the checked-out release commit
+          REGION_LIST=$(cd tools/parse-regions && go run . -config ../../internal/pricing/regions.yaml -field name) || {
+            echo "::error::Failed to read regions from internal/pricing/regions.yaml"
+            exit 1
+          }
+          REQUIRED_REGIONS=$(echo "$REGION_LIST" | tr '\n' ' ')
+          if [ -z "${REQUIRED_REGIONS// /}" ]; then
+            echo "::error::regions.yaml listed no regions"
+            exit 1
+          fi
+          echo "Required regions: ${REQUIRED_REGIONS}"
           MAX_RETRIES=10
           RETRY_DELAY=30
 
@@ -114,7 +125,7 @@ jobs:
             fi
 
             # Check for all regional tarballs (Linux x86_64)
-            VERSION_NO_V=$(echo "${VERSION}" | sed 's/^v//')
+            VERSION_NO_V="${VERSION#v}"
             MISSING_REGIONS=""
             for region in $REQUIRED_REGIONS; do
               TARBALL="finfocus-plugin-aws-public_${VERSION_NO_V}_Linux_x86_64_${region}.tar.gz"
