@@ -7,8 +7,8 @@
 # 2. Builds and archives 6 binaries (3 OS × 2 arch) using goreleaser
 # 3. Cleans up Go build cache to free disk space
 #
-# Designed to be run sequentially for each region to minimize disk usage.
-# Archives are accumulated in dist/ for final upload.
+# release.yml runs it once per region job. It leaves the archives in dist/;
+# the workflow's publish job uploads them. It does not publish anything.
 
 set -euo pipefail
 

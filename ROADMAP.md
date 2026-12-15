@@ -10,9 +10,6 @@ security overhead of cloud credentials.
 
 ## Immediate Focus [In Progress / Planned]
 
-- **[Planned] Build Infrastructure:**
-  - [ ] #524 Build release regions in a per-region matrix and publish from
-    one job; unblocked now that #523 has shipped the pull request matrix [M]
 - **[Ready] Router Hardening:**
   - [ ] #536 Concurrent cold starts that share one HOME race on the region
     binary download and return partial or zero totals; write downloads
@@ -90,6 +87,7 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #524 `release`: regions built in parallel jobs, published from one job. Closed 2026-12-15. [M]
 - [x] #287 `build`: `regions.yaml` is the only region list; scripts read it. Closed 2026-12-14. [M]
 - [x] `plugin`: `aws-native:` type tokens priced through their `aws:` twins. [M]
 - [x] `plugin`: each service claims only the resource types its estimator prices. [M]

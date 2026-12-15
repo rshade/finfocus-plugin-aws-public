@@ -585,6 +585,13 @@ it through `scripts/lib/region-mappings.sh`, and `make verify-region-mappings`
 (part of `make lint`) fails if a script or the Makefile carries its own table.
 Adding a region needs no script edit.
 
+`release.yml` (workflow name `GoReleaser`, which `docker-publish.yml`
+watches) runs `plan`, one `region` job per region, `router`, then
+`publish`. Only `publish` has `contents: write`, and it uploads only when
+every job succeeded and the archive count is `regions x 6 + 6`. A
+`dry_run` dispatch uploads nothing and keeps the asset list as the
+`release-dry-run` artifact.
+
 ### How It Works
 
 The plugin has 12 region-specific embed files in `internal/pricing/`:
