@@ -600,13 +600,14 @@ func TestDownloader_Download_ZipArchive(t *testing.T) {
 // TestInstallAtomic verifies how installAtomic installs a temp file and handles a
 // failed rename.
 //
-// A failed rename is retried renameAttempts times, so a rename that fails briefly
+// The rename is tried up to renameAttempts times, so a rename that fails briefly
 // still installs the new binary. A rename that keeps failing keeps the destination
-// only when it is already a non-empty regular file: on Windows a running binary cannot be replaced, and another router may have
-// installed the same binary first. That result returns the destination with an
-// error wrapping errKeptExistingBinary and the rename error, so the caller can log
-// it. An empty file, a missing file, a directory, or a dangling symlink at the
-// destination returns only the rename error. In every case the temp file is removed.
+// only when it is already a non-empty regular file: on Windows a running binary
+// cannot be replaced, and another router may have installed the same binary first.
+// That result returns the destination with an error wrapping errKeptExistingBinary
+// and the rename error, so the caller can log it. An empty file, a missing file, a
+// directory, or a dangling symlink at the destination returns only the rename
+// error. In every case the temp file is removed.
 //
 // Test workflow:
 //  1. Writes the temp file and sets up the destination for the row

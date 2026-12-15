@@ -430,7 +430,7 @@ func (d *Downloader) extractTarEntry(r io.Reader, region, baseName string, size 
 // installAtomic makes the closed temp file tmpPath executable and renames it to
 // destPath, so readers see either the old binary or the complete new one.
 //
-// A failed rename is retried renameAttempts times with a short doubling delay,
+// The rename is tried up to renameAttempts times with a short doubling delay,
 // because on Windows a file briefly held open by antivirus cannot be replaced.
 // If the rename still fails while destPath is already a non-empty regular file,
 // the existing binary is kept: installAtomic returns destPath with an error that
