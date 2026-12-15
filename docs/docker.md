@@ -22,9 +22,9 @@ It runs 12 instances of the plugin (one per region) plus a metrics aggregator.
 | 8007 | ap-south-1 |
 | 8008 | ca-central-1 |
 | 8009 | sa-east-1 |
-| 8010 | us-gov-west-1 |
-| 8011 | us-gov-east-1 |
-| 8012 | us-west-1 |
+| 8010 | us-west-1 |
+| 8011 | us-gov-west-1 |
+| 8012 | us-gov-east-1 |
 | 9090 | Prometheus Metrics |
 
 ## Getting Started

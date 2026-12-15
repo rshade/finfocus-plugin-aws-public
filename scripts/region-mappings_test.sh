@@ -133,6 +133,64 @@ else
 	fail "verify-region-mappings.sh failed without naming the nonexistent file: $out"
 fi
 
+# docker_fixture copies docker/ to $TEST_DIR/$1 and prints the path.
+docker_fixture() {
+	mkdir -p "$TEST_DIR/$1"
+	cp docker/Dockerfile docker/entrypoint.sh docker/healthcheck.sh "$TEST_DIR/$1/"
+	echo "$TEST_DIR/$1"
+}
+
+# expect_docker_rejected runs the verifier on the docker fixture $1 and wants a
+# failure whose output contains $2.
+expect_docker_rejected() {
+	local name="$1" want="$2" out
+	if out="$(DOCKER_DIR="$TEST_DIR/$name" bash ./scripts/verify-region-mappings.sh 2>&1)"; then
+		fail "verify-region-mappings.sh accepted docker fixture $name"
+	elif grep -qF -- "$want" <<<"$out"; then
+		pass "verify-region-mappings.sh rejects docker fixture $name"
+	else
+		fail "verify-region-mappings.sh failed docker fixture $name without \"$want\": $out"
+	fi
+}
+
+if out="$(DOCKER_DIR="$(docker_fixture docker-ok)" bash ./scripts/verify-region-mappings.sh 2>&1)"; then
+	pass "verify-region-mappings.sh accepts an unmodified docker fixture"
+else
+	fail "verify-region-mappings.sh rejected an unmodified docker fixture: $out"
+fi
+
+d="$(docker_fixture docker-entrypoint-missing-region)"
+sed -i 's/ "sa-east-1"//' "$d/entrypoint.sh"
+expect_docker_rejected docker-entrypoint-missing-region "sa-east-1"
+
+d="$(docker_fixture docker-entrypoint-extra-region)"
+sed -i 's/^declare -a regions=(/&"xx-nowhere-1" /' "$d/entrypoint.sh"
+expect_docker_rejected docker-entrypoint-extra-region "xx-nowhere-1"
+
+d="$(docker_fixture docker-entrypoint-duplicate-port)"
+sed -i '/^declare -a ports=/s/8002/8001/' "$d/entrypoint.sh"
+expect_docker_rejected docker-entrypoint-duplicate-port "8001"
+
+d="$(docker_fixture docker-entrypoint-port-count)"
+sed -i '/^declare -a ports=/s/ 8009//' "$d/entrypoint.sh"
+expect_docker_rejected docker-entrypoint-port-count "ports"
+
+d="$(docker_fixture docker-dockerfile-regions)"
+sed -i '/^ENV REGIONS=/s/ ca-central-1//' "$d/Dockerfile"
+expect_docker_rejected docker-dockerfile-regions "ca-central-1"
+
+d="$(docker_fixture docker-dockerfile-loop)"
+sed -i '/for region in us-east-1/s/ eu-west-1//' "$d/Dockerfile"
+expect_docker_rejected docker-dockerfile-loop "eu-west-1"
+
+d="$(docker_fixture docker-healthcheck-port)"
+sed -i '/^declare -a ports=/s/ 8003//' "$d/healthcheck.sh"
+expect_docker_rejected docker-healthcheck-port "8003"
+
+d="$(docker_fixture docker-expose-port)"
+sed -i '/^EXPOSE/s/ 8004//' "$d/Dockerfile"
+expect_docker_rejected docker-expose-port "8004"
+
 if [ "$failures" -gt 0 ]; then
 	echo "$failures check(s) failed" >&2
 	exit 1

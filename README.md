@@ -338,7 +338,7 @@ docker build \
 ```bash
 docker run -d \
   --name finfocus-aws \
-  -p 8001-8010:8001-8010 \
+  -p 8001-8012:8001-8012 \
   -p 9090:9090 \
   finfocus-plugin-aws-public:latest
 ```

@@ -47,11 +47,11 @@ spec:
             - containerPort: 8009
               name: sa-east-1
             - containerPort: 8010
-              name: us-gov-west-1
-            - containerPort: 8011
-              name: us-gov-east-1
-            - containerPort: 8012
               name: us-west-1
+            - containerPort: 8011
+              name: us-gov-west-1
+            - containerPort: 8012
+              name: us-gov-east-1
             - containerPort: 9090
               name: metrics
           readinessProbe:
