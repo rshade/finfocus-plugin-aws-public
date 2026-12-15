@@ -41,12 +41,15 @@ else
 	fail "build-region REGION=xx-nowhere-1 failed without the guard message: $out"
 fi
 
+REAL_GO="$(command -v go)"
 mkdir -p "$TEST_DIR/bin"
 cat >"$TEST_DIR/bin/go" <<EOF
 #!/bin/bash
 if [ "\${1:-}" = "build" ]; then
 	echo "\$*" >>"$TEST_DIR/go-build.log"
+	exit 0
 fi
+exec "$REAL_GO" "\$@"
 EOF
 chmod +x "$TEST_DIR/bin/go"
 
@@ -54,6 +57,8 @@ if out="$(PATH="$TEST_DIR/bin:$PATH" make build-all-regions REGIONS="xx-nowhere-
 	fail "build-all-regions with an unknown region succeeded: $out"
 elif [ -s "$TEST_DIR/go-build.log" ]; then
 	fail "build-all-regions ran go build before stopping: $(cat "$TEST_DIR/go-build.log")"
+elif ! grep -q 'Unknown region: xx-nowhere-1' <<<"$out"; then
+	fail "build-all-regions failed without the unknown-region message: $out"
 else
 	pass "build-all-regions stops at the unknown region before go build"
 fi

@@ -20,24 +20,14 @@ if [[ "$REGION" == "" ]]; then
     exit 1
 fi
 
-# Map region to build tag
-declare -A REGION_TAGS=(
-    ["us-east-1"]="region_use1"
-    ["us-west-1"]="region_usw1"
-    ["us-west-2"]="region_usw2"
-    ["eu-west-1"]="region_euw1"
-    ["ap-southeast-1"]="region_apse1"
-    ["ap-southeast-2"]="region_apse2"
-    ["ap-northeast-1"]="region_apne1"
-    ["ap-south-1"]="region_aps1"
-    ["ca-central-1"]="region_cac1"
-    ["sa-east-1"]="region_sae1"
-)
+# Map region to build tag (internal/pricing/regions.yaml is the only region list)
+# shellcheck source=lib/region-mappings.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/region-mappings.sh"
+region_mappings_load
 
-TAG="${REGION_TAGS[$REGION]:-}"
-if [[ "$TAG" == "" ]]; then
+if ! TAG="$(region_build_tag "$REGION")"; then
     echo "ERROR: Unknown region '$REGION'"
-    echo "Valid regions: ${!REGION_TAGS[*]}"
+    echo "Valid regions: $(region_names | tr '\n' ' ')"
     exit 1
 fi
 
