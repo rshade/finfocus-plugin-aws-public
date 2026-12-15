@@ -64,10 +64,7 @@ Contains build blocks for all regions with appropriate build tags and settings.
        tag: region_euw3 # Build tag (must follow pattern)
    ```
 
-   Add the same mapping to `scripts/region-tag.sh`
-   (`eu-west-3) echo "euw3" ;;`). Until it is there, `make build-region`
-   and `make build-all-regions` stop with `Unknown region` instead of
-   building the region.
+   The build scripts read this file, so no script needs the new region.
 
 2. **Generate Configuration Files**
 
@@ -128,8 +125,10 @@ parallel and each job has a runner's full disk:
    succeeded
 
 Adding a region to `regions.yaml` adds its build job, with no edit to the
-workflow. `scripts/build-region.sh` still has its own region-to-tag table,
-so a new region also needs an entry there until #287 removes it.
+workflow. `scripts/build-region.sh` reads the region-to-tag mapping from
+`regions.yaml` through `scripts/lib/region-mappings.sh`, so a new region
+needs no script edit. `make verify-region-mappings` (part of `make lint`)
+fails when a script or the Makefile carries its own region table.
 
 ### Sequential Building in Releases
 

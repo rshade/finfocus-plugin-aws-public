@@ -10,9 +10,7 @@ security overhead of cloud credentials.
 
 ## Immediate Focus [In Progress / Planned]
 
-- **[In Progress] Build Infrastructure:**
-  - [ ] #287 Consolidate region mappings to `regions.yaml` as single source
-    of truth, eliminating hardcoded duplicates in shell scripts [M]
+- **[Planned] Build Infrastructure:**
   - [ ] #524 Build release regions in a per-region matrix and publish from
     one job; unblocked now that #523 has shipped the pull request matrix [M]
 - **[Ready] Router Hardening:**
@@ -92,6 +90,7 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #287 `build`: `regions.yaml` is the only region list; scripts read it. Closed 2026-12-14. [M]
 - [x] `plugin`: `aws-native:` type tokens priced through their `aws:` twins. [M]
 - [x] `plugin`: each service claims only the resource types its estimator prices. [M]
 - [x] `plugin`: CloudFormation and SAM templates parsed into resources for pricing. [L]
