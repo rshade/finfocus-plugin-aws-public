@@ -29,11 +29,24 @@ if [ "${#files[@]}" -eq 0 ]; then
 fi
 
 region='[a-z]{2}(-gov)?-[a-z]+-[0-9]+'
+quoted="[\"']?${region}[\"']?"
+pattern="\\[$quoted\\]=|^[[:space:]]*$quoted([|]$quoted)*\\)"
 status=0
 for f in "${files[@]}"; do
-	if hits="$(grep -nE "\[\"$region\"\]=|^[[:space:]]*$region\\)" "$f")"; then
+	shown="${f#"$ROOT"/}"
+	if [ ! -f "$f" ] || [ ! -r "$f" ]; then
+		echo "ERROR: $shown: cannot read file" >&2
+		status=1
+		continue
+	fi
+	rc=0
+	hits="$(grep -nE "$pattern" "$f")" || rc=$?
+	if [ "$rc" -gt 1 ]; then
+		echo "ERROR: $shown: grep failed (exit $rc)" >&2
+		status=1
+	elif [ "$rc" -eq 0 ]; then
 		while IFS= read -r hit; do
-			echo "ERROR: $f:${hit%%:*}: region table entry (read internal/pricing/regions.yaml through scripts/lib/region-mappings.sh): ${hit#*:}" >&2
+			echo "ERROR: $shown:${hit%%:*}: region table entry (read internal/pricing/regions.yaml through scripts/lib/region-mappings.sh): ${hit#*:}" >&2
 		done <<<"$hits"
 		status=1
 	fi

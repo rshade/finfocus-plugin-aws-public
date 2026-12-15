@@ -108,7 +108,11 @@ case "$1" in
     us-east-1)      echo "use1" ;;
 esac
 EOF
-for fixture in hardcoded.sh case.sh; do
+printf '%s\n' "declare -A T=([us-east-1]=x)" >"$TEST_DIR/bare-key.sh"
+printf '%s\n' "declare -A T=(['us-east-1']=x)" >"$TEST_DIR/single-quoted.sh"
+printf '%s\n' 'case x in' '  us-east-1|us-west-2) echo x ;;' 'esac' >"$TEST_DIR/alternation.sh"
+printf '%s\n' 'case x in' '  "us-east-1") echo x ;;' 'esac' >"$TEST_DIR/quoted-arm.sh"
+for fixture in hardcoded.sh case.sh bare-key.sh single-quoted.sh alternation.sh quoted-arm.sh; do
 	if out="$(bash ./scripts/verify-region-mappings.sh "$TEST_DIR/$fixture" 2>&1)"; then
 		fail "verify-region-mappings.sh accepted the mapping in $fixture"
 	elif grep -q "$fixture" <<<"$out"; then
@@ -117,6 +121,14 @@ for fixture in hardcoded.sh case.sh; do
 		fail "verify-region-mappings.sh failed without naming $fixture: $out"
 	fi
 done
+
+if out="$(bash ./scripts/verify-region-mappings.sh "$TEST_DIR/nonexistent.sh" 2>&1)"; then
+	fail "verify-region-mappings.sh accepted a nonexistent file"
+elif grep -q "nonexistent.sh" <<<"$out"; then
+	pass "verify-region-mappings.sh rejects a nonexistent file, naming it"
+else
+	fail "verify-region-mappings.sh failed without naming the nonexistent file: $out"
+fi
 
 if [ "$failures" -gt 0 ]; then
 	echo "$failures check(s) failed" >&2
