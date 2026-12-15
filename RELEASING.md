@@ -72,19 +72,19 @@ When the release PR is merged, release-please automatically:
 1. **Creates Git Tag**: `vX.Y.Z`
 2. **Triggers GoReleaser Workflow**: `.github/workflows/release.yml`
 
-GoReleaser then:
+The workflow then:
 
-1. Generates pricing data for all regions (dummy data currently)
-2. Builds binaries for each region:
-   - `finfocus-plugin-aws-public-us-east-1` (Linux, Darwin, Windows × amd64, arm64)
-   - `finfocus-plugin-aws-public-us-west-2` (Linux, Darwin, Windows × amd64, arm64)
-   - `finfocus-plugin-aws-public-eu-west-1` (Linux, Darwin, Windows × amd64, arm64)
-3. Creates GitHub Release with:
-   - Changelog from release-please
-   - Binary archives (tar.gz for Linux/Darwin, zip for Windows)
-   - Checksums file
+1. Reads the region list from `internal/pricing/regions.yaml`
+2. Builds each region in its own job, in parallel: that region's pricing,
+   then `finfocus-plugin-aws-public-<region>` for Linux, Darwin, and
+   Windows on amd64 and arm64
+3. Builds the multi-region router (`finfocus-plugin-aws-public`) for the
+   same six targets
+4. Once every region and the router have built, uploads every archive and
+   `checksums.txt` to the release in one step
 
-**Total Binaries**: 18 (3 regions × 3 OS × 2 architectures)
+**Total assets**: regions × 6 + 6 router archives, plus `checksums.txt`
+(67 for 10 regions)
 
 ### 5. Verify Release
 
@@ -103,7 +103,7 @@ tar -xzf finfocus-plugin-aws-public_vX.Y.Z_Linux_x86_64.tar.gz
 
 **Post-Release Checklist**:
 
-- [ ] Verify GitHub Release exists with all 18 binaries
+- [ ] Verify GitHub Release has every archive plus `checksums.txt` (67 for 10 regions)
 - [ ] Download and smoke test at least one binary per OS
 - [ ] Confirm checksums.txt is present
 - [ ] Verify CHANGELOG.md is updated on main branch
@@ -115,10 +115,20 @@ If automated release fails, you can create a manual release:
 
 ### Option 1: Retry GitHub Actions Workflow
 
+When a region job fails, rerun only the failed jobs. The rerun rebuilds
+that region and then publishes, reusing the other jobs' archives, which
+are kept for three days:
+
 ```bash
-# Re-run the failed workflow from GitHub UI
-# Or via CLI:
-gh workflow run release.yml --ref vX.Y.Z
+gh run rerun <run-id> --failed
+```
+
+To run the whole workflow again for a tag, or to check a build without
+uploading anything:
+
+```bash
+gh workflow run release.yml -f tag=vX.Y.Z
+gh workflow run release.yml -f tag=vX.Y.Z -f dry_run=true
 ```
 
 ### Option 2: Local GoReleaser Release
