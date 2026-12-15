@@ -27,6 +27,8 @@ var GridEmissionFactors = map[string]float64{
 	"sa-east-1":      0.000074,    // São Paulo
 	"us-east-1":      0.000415755, // Virginia (SERC)
 	"us-east-2":      0.000440187, // Ohio (RFC)
+	"us-gov-east-1":  0.000415755, // GovCloud (US-East) (SERC)
+	"us-gov-west-1":  0.000350861, // GovCloud (US-West) (WECC)
 	"us-west-1":      0.000350861, // N. California (WECC)
 	"us-west-2":      0.000350861, // Oregon (WECC)
 }

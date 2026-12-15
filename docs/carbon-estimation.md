@@ -224,6 +224,8 @@ generation mixes:
 | eu-west-1 (Ireland) | 0.000316 | Moderate |
 | us-west-2 (Oregon) | 0.000350861 | Moderate |
 | us-east-1 (Virginia) | 0.000415755 | Average |
+| us-gov-east-1 (GovCloud US-East) | 0.000415755 | Average (SERC grid) |
+| us-gov-west-1 (GovCloud US-West) | 0.000350861 | Moderate (WECC grid) |
 | ap-southeast-1 (Singapore) | 0.0004085 | Above average |
 | ap-south-1 (Mumbai) | 0.000708 | High (coal) |
 

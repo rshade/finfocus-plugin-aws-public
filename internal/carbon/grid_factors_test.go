@@ -2,10 +2,14 @@ package carbon
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 // TestGridEmissionFactors_AllWithinValidRange validates that all grid emission factors
@@ -181,9 +185,8 @@ func TestGetGridFactor_KnownRegions(t *testing.T) {
 func TestGetGridFactor_UnknownRegion(t *testing.T) {
 	unknownRegions := []string{
 		"unknown-region",
-		"us-gov-west-1", // GovCloud not in our list
-		"me-central-1",  // Newer region not yet added
-		"",              // Empty string
+		"me-central-1", // Newer region not yet added
+		"",             // Empty string
 	}
 
 	for _, region := range unknownRegions {
@@ -223,6 +226,30 @@ func TestGridEmissionFactors_Precision(t *testing.T) {
 			decimalPart := strings.TrimRight(parts[1], "0")
 			assert.GreaterOrEqual(t, len(decimalPart), 4,
 				"Grid factor for %s should have at least 4 decimal places (got %.10f)", region, factor)
+		})
+	}
+}
+
+// TestGridFactors_CoverRegionsYAML verifies that every region listed in
+// internal/pricing/regions.yaml, the single source of truth for supported
+// regions, has an explicit entry in GridEmissionFactors. A missing entry would
+// silently fall back to DefaultGridFactor and misreport carbon for that region.
+func TestGridFactors_CoverRegionsYAML(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "pricing", "regions.yaml"))
+	require.NoError(t, err, "regions.yaml must be readable")
+
+	var catalog struct {
+		Regions []struct {
+			Name string `yaml:"name"`
+		} `yaml:"regions"`
+	}
+	require.NoError(t, yaml.Unmarshal(data, &catalog))
+	require.NotEmpty(t, catalog.Regions)
+
+	for _, r := range catalog.Regions {
+		t.Run(r.Name, func(t *testing.T) {
+			_, ok := GridEmissionFactors[r.Name]
+			assert.True(t, ok, "GridEmissionFactors has no entry for %s", r.Name)
 		})
 	}
 }

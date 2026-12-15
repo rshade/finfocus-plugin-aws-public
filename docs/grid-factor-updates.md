@@ -14,6 +14,8 @@ critical for accurate carbon estimation as they vary significantly by region:
 | eu-north-1 | 0.000008 | Sweden - Very clean (hydroelectric) |
 | sa-east-1 | 0.000074 | Brazil - Clean (hydroelectric) |
 | us-east-1 | 0.000415755 | Virginia - Mixed grid |
+| us-gov-east-1 | 0.000415755 | GovCloud US-East - SERC grid |
+| us-gov-west-1 | 0.000350861 | GovCloud US-West - WECC grid |
 | ap-south-1 | 0.000708 | Mumbai - Coal-heavy grid |
 
 Regional variation can cause **88× differences** in carbon footprint for the
