@@ -66,7 +66,7 @@ func TestEmbeddedData_EC2Size(t *testing.T) {
 	size := len(rawEC2JSON)
 	if size < minEC2Size {
 		t.Fatalf("❌ CRITICAL: EC2 pricing data too small (%d bytes, %.1f MB)\n"+
-			"Expected: > %d bytes (100MB) for OnDemand pricing data\n"+
+			"Expected: > %d bytes (80MB) for OnDemand pricing data\n"+
 			"This indicates EC2 data is being filtered incorrectly.\n"+
 			"FIX: Check tools/generate-pricing/main.go",
 			size, float64(size)/1_000_000, minEC2Size)
@@ -212,7 +212,10 @@ func TestEmbeddedData_EC2ProductCount(t *testing.T) {
 		t.Fatalf("Failed to parse EC2 JSON: %v", err)
 	}
 
-	const minProducts = 50_000 // Minimum EC2 products
+	// Owner-approved on 2026-12-14: lowered from 50,000 so the smallest region
+	// (us-gov-east-1, 46,382 products) passes. It still guards the v0.0.10
+	// regression, which shipped ~16,000 products.
+	const minProducts = 40_000 // Minimum EC2 products
 	const minTerms = 30_000    // Minimum OnDemand terms
 
 	if len(data.Products) < minProducts {

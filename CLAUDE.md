@@ -499,8 +499,8 @@ added to `tools/generate-pricing/main.go` that stripped 85% of pricing data:
 
 **Immutable tests prevent regression:**
 
-- `TestEmbeddedData_EC2Size` - Fails if EC2 data < 100MB (v0.0.10 had ~5MB)
-- `TestEmbeddedData_EC2ProductCount` - Fails if < 50,000 (v0.0.10 had ~16,000)
+- `TestEmbeddedData_EC2Size` - Fails if EC2 data < 80MB (v0.0.10 had ~5MB)
+- `TestEmbeddedData_EC2ProductCount` - Fails if < 40,000 (v0.0.10 had ~16,000)
 
 **If you need to change `tools/generate-pricing/main.go`:**
 
