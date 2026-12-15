@@ -30,7 +30,8 @@ fi
 
 region='[a-z]{2}(-gov)?-[a-z]+-[0-9]+'
 quoted="[\"']?${region}[\"']?"
-pattern="\\[$quoted\\]=|^[[:space:]]*$quoted([|]$quoted)*\\)"
+sp='[[:space:]]*'
+pattern="\\[${sp}${quoted}${sp}\\]${sp}=|^${sp}${quoted}(${sp}[|]${sp}${quoted})*${sp}\\)"
 status=0
 for f in "${files[@]}"; do
 	shown="${f#"$ROOT"/}"

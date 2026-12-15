@@ -112,7 +112,10 @@ printf '%s\n' "declare -A T=([us-east-1]=x)" >"$TEST_DIR/bare-key.sh"
 printf '%s\n' "declare -A T=(['us-east-1']=x)" >"$TEST_DIR/single-quoted.sh"
 printf '%s\n' 'case x in' '  us-east-1|us-west-2) echo x ;;' 'esac' >"$TEST_DIR/alternation.sh"
 printf '%s\n' 'case x in' '  "us-east-1") echo x ;;' 'esac' >"$TEST_DIR/quoted-arm.sh"
-for fixture in hardcoded.sh case.sh bare-key.sh single-quoted.sh alternation.sh quoted-arm.sh; do
+printf '%s\n' 'case x in' '  us-east-1 | us-west-2) echo x ;;' 'esac' >"$TEST_DIR/spaced-alternation.sh"
+printf '%s\n' 'case x in' '  us-east-1 ) echo x ;;' 'esac' >"$TEST_DIR/spaced-paren.sh"
+printf '%s\n' 'declare -A T=(' '  ["us-east-1"] = "region_use1"' ')' >"$TEST_DIR/spaced-key.sh"
+for fixture in spaced-alternation.sh spaced-paren.sh spaced-key.sh hardcoded.sh case.sh bare-key.sh single-quoted.sh alternation.sh quoted-arm.sh; do
 	if out="$(bash ./scripts/verify-region-mappings.sh "$TEST_DIR/$fixture" 2>&1)"; then
 		fail "verify-region-mappings.sh accepted the mapping in $fixture"
 	elif grep -q "$fixture" <<<"$out"; then
