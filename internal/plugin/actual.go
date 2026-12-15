@@ -274,6 +274,8 @@ func (p *AWSPublicPlugin) getProjectedForResource(
 		return p.estimateS3(traceID, resource)
 	case serviceLambda:
 		return p.estimateLambda(traceID, resource)
+	case serviceLambdaWebFunction:
+		return p.estimateLambdaWebFunction(traceID, resource), nil
 	case serviceRDS:
 		return p.estimateRDS(traceID, resource, time.Time{})
 	case serviceDynamoDB:

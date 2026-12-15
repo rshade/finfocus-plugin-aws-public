@@ -35,7 +35,15 @@ const (
 //   - "aws:ec2/vpc:Vpc" -> "vpc"
 //   - "ec2" -> "ec2"
 func normalizeResourceType(resourceType string) string { //nolint:gocognit
-	rt := strings.ToLower(resourceType)
+	if _, declined := awsNativeDeclines[resourceType]; declined {
+		return strings.ToLower(resourceType)
+	}
+	if override := awsNativeOverrides[resourceType]; override.service != "" {
+		return override.service
+	}
+
+	classic := classicAWSType(resourceType)
+	rt := strings.ToLower(classic)
 
 	// Pattern: aws:<service>/...:... or aws:<service>:...
 	if strings.HasPrefix(rt, "aws:") {
@@ -81,7 +89,7 @@ func normalizeResourceType(resourceType string) string { //nolint:gocognit
 			case eksPath == "nodegroup" || strings.HasPrefix(eksPath, "nodegroup:"):
 				return serviceEKSNodeGroup
 			default:
-				return resourceType
+				return classic
 			}
 		}
 
@@ -97,7 +105,7 @@ func normalizeResourceType(resourceType string) string { //nolint:gocognit
 			if efsPath == "filesystem" || strings.HasPrefix(efsPath, "filesystem:") {
 				return serviceEFS
 			}
-			return resourceType
+			return classic
 		}
 
 		if svc, ok := classicPricedService(rt); ok {
@@ -106,9 +114,9 @@ func normalizeResourceType(resourceType string) string { //nolint:gocognit
 		if svc, ok := legacyServiceForm(rt); ok {
 			return svc
 		}
-		// An aws: type no estimator prices keeps its original string, so detectService
-		// reports it as unsupported.
-		return resourceType
+		// If it's an AWS resource but we don't recognize the service canonical form,
+		// return its aws form to preserve information for detectService fallback.
+		return classic
 	}
 
 	return rt
@@ -238,6 +246,8 @@ func (p *AWSPublicPlugin) GetProjectedCost( //nolint:funlen
 		resp, err = p.estimateS3(traceID, resource)
 	case serviceLambda:
 		resp, err = p.estimateLambda(traceID, resource)
+	case serviceLambdaWebFunction:
+		resp = p.estimateLambdaWebFunction(traceID, resource)
 	case serviceDynamoDB:
 		resp, err = p.estimateDynamoDB(traceID, resource)
 	case serviceELB:
@@ -328,7 +338,7 @@ func (p *AWSPublicPlugin) GetProjectedCost( //nolint:funlen
 
 // estimateEC2 calculates the projected monthly cost for an EC2 instance.
 // traceID is passed from the parent handler to ensure consistent trace correlation.
-func (p *AWSPublicPlugin) estimateEC2( //nolint:funlen
+func (p *AWSPublicPlugin) estimateEC2(
 	traceID string,
 	resource *pbc.ResourceDescriptor,
 	req *pbc.GetProjectedCostRequest,
@@ -365,45 +375,18 @@ func (p *AWSPublicPlugin) estimateEC2( //nolint:funlen
 	costPerMonth := computeCost
 	billingDetail := fmt.Sprintf("On-demand %s, %s tenancy, 730 hrs/month", ec2Attrs.OS, ec2Attrs.Tenancy)
 
-	// Root EBS volume cost. A nested rootBlockDevice attribute wins over the
-	// tag map. pricingTags only overlays scalars, so the struct is read here.
-	rootLogger := *p.traceLogger(traceID, "GetProjectedCost")
-	rootVol := ExtractRootVolumeFromStruct(resource.GetAttributes(), rootLogger)
-	if !rootVol.Present {
-		rootVol = ExtractRootVolumeFromTags(pricingTags(resource), rootLogger)
-	}
-	var rootVolumeCost float64
-	if rootVol.Present {
-		if ebsRate, ebsFound := p.pricing.EBSPricePerGBMonth(rootVol.VolumeType); ebsFound {
-			rootVolumeCost = ebsRate * float64(rootVol.SizeGB)
-			costPerMonth += rootVolumeCost
-			billingDetail += fmt.Sprintf(
-				" + %dGB %s root volume ($%.2f/mo)",
-				rootVol.SizeGB, rootVol.VolumeType, rootVolumeCost,
-			)
-
-			p.traceLogger(traceID, "GetProjectedCost").Debug().
-				Str("volume_type", rootVol.VolumeType).
-				Int("size_gb", rootVol.SizeGB).
-				Float64("root_volume_cost", rootVolumeCost).
-				Msg("Root EBS volume cost included in EC2 estimate")
-		} else {
-			p.traceLogger(traceID, "GetProjectedCost").Warn().
-				Str("volume_type", rootVol.VolumeType).
-				Msg("Root EBS volume type not found in pricing data, skipping root volume cost")
-		}
-	}
+	// EBS volumes billed with the instance: the root volume and, for
+	// aws-native, every EBS entry of blockDeviceMappings. Nested attributes win
+	// over tags, since pricingTags only overlays scalars.
+	volumeLogger := *p.traceLogger(traceID, "GetProjectedCost")
+	volumes := instanceVolumes(resource.GetAttributes(), pricingTags(resource), volumeLogger)
+	volumeCost, volumeDetail := p.priceInstanceVolumes(traceID, "GetProjectedCost", volumes)
+	costPerMonth += volumeCost
+	billingDetail += volumeDetail
 
 	// Track defaults for metadata enrichment
 	var dt DefaultsTracker
-	if rootVol.Present {
-		if rootVol.TypeDefaulted {
-			dt.Add("root_volume_type", defaultRootVolumeType, KindConfig)
-		}
-		if rootVol.SizeDefaulted {
-			dt.Add("root_volume_size", defaultRootVolumeSizeGBStr, KindConfig)
-		}
-	}
+	trackVolumeDefaults(&dt, volumes)
 
 	// FR-022, FR-023, FR-024: Return response with all required fields
 	resp := &pbc.GetProjectedCostResponse{
@@ -424,22 +407,22 @@ func (p *AWSPublicPlugin) estimateEC2( //nolint:funlen
 		instanceType, resource.GetRegion(), utilization, carbon.HoursPerMonth,
 	)
 
-	// Add root volume EBS carbon if applicable
-	var rootCarbonGrams float64
-	if rootVol.Present {
-		rootCarbon, rootCarbonOK := p.ebsEstimator.EstimateCarbonGrams(carbon.EBSVolumeConfig{
-			VolumeType: rootVol.VolumeType,
-			SizeGB:     float64(rootVol.SizeGB),
+	// Add the EBS carbon of every volume billed with the instance
+	var volumeCarbonGrams float64
+	for _, volume := range volumes {
+		volumeCarbon, volumeCarbonOK := p.ebsEstimator.EstimateCarbonGrams(carbon.EBSVolumeConfig{
+			VolumeType: volume.VolumeType,
+			SizeGB:     float64(volume.SizeGB),
 			Region:     resource.GetRegion(),
 			Hours:      carbon.HoursPerMonth,
 		})
-		if rootCarbonOK {
-			rootCarbonGrams = rootCarbon
+		if volumeCarbonOK {
+			volumeCarbonGrams += volumeCarbon
 		}
 	}
 
-	totalCarbonGrams := carbonGrams + rootCarbonGrams
-	if carbonOK || rootCarbonGrams > 0 {
+	totalCarbonGrams := carbonGrams + volumeCarbonGrams
+	if carbonOK || volumeCarbonGrams > 0 {
 		resp.ImpactMetrics = []*pbc.ImpactMetric{
 			{
 				Kind:  pbc.MetricKind_METRIC_KIND_CARBON_FOOTPRINT,
@@ -453,7 +436,7 @@ func (p *AWSPublicPlugin) estimateEC2( //nolint:funlen
 			Str("aws_region", resource.GetRegion()).
 			Float64("utilization", utilization).
 			Float64("compute_carbon_grams", carbonGrams).
-			Float64("root_ebs_carbon_grams", rootCarbonGrams).
+			Float64("ebs_carbon_grams", volumeCarbonGrams).
 			Float64("total_carbon_grams", totalCarbonGrams).
 			Msg("Carbon estimation successful")
 	} else {
@@ -1861,7 +1844,7 @@ const (
 // Log groups stay on the logs estimator. The normalized service name is
 // "cloudwatch" for both, so this checks the original resource type.
 func isCloudWatchAlarm(resourceType string) bool {
-	rt := strings.ToLower(resourceType)
+	rt := strings.ToLower(classicAWSType(resourceType))
 	return strings.Contains(rt, "metricalarm") ||
 		strings.Contains(rt, "metric_alarm") ||
 		strings.Contains(rt, "metric-alarm")
@@ -2326,7 +2309,11 @@ func (p *AWSPublicPlugin) estimateZeroCostResource(
 	}
 
 	// Apply growth hint enrichment (static for networking resources)
-	setGrowthHint(p.logger.With().Str(pluginsdk.FieldTraceID, traceID).Logger(), resource.GetResourceType(), resp)
+	setGrowthHint(
+		p.logger.With().Str(pluginsdk.FieldTraceID, traceID).Logger(),
+		classicAWSType(resource.GetResourceType()),
+		resp,
+	)
 
 	return resp
 }

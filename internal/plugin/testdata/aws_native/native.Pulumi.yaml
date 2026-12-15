@@ -1,0 +1,40 @@
+name: awsnative-probe
+runtime: yaml
+resources:
+  web:
+    type: aws-native:ec2:Instance
+    properties:
+      instanceType: t3.micro
+      imageId: ami-0abcdef1234567890
+      availabilityZone: us-east-1a
+      tags:
+        - key: team
+          value: platform
+  data:
+    type: aws-native:ec2:Volume
+    properties:
+      availabilityZone: us-east-1a
+      size: 100
+      volumeType: gp3
+  db:
+    type: aws-native:rds:DbInstance
+    properties:
+      dbInstanceClass: db.t3.micro
+      engine: mysql
+      allocatedStorage: "20"
+      masterUsername: admin
+      masterUserPassword: example-not-a-secret
+  role:
+    type: aws-native:iam:Role
+    properties:
+      assumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+  webfn:
+    type: aws-native:lambda:WebFunction
+    properties:
+      functionName: probe-web-fn

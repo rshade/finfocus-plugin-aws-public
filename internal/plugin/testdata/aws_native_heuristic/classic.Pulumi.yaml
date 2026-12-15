@@ -1,0 +1,68 @@
+name: awsclassic-heuristic-probe
+runtime: yaml
+resources:
+  natgw:
+    type: aws:ec2/natGateway:NatGateway
+    properties:
+      subnetId: subnet-0123456789abcdef0
+      allocationId: eipalloc-0123456789abcdef0
+      connectivityType: public
+  eip:
+    type: aws:ec2/eip:Eip
+    properties:
+      domain: vpc
+  bucket:
+    type: aws:s3/bucket:Bucket
+    properties:
+      bucket: probe-heuristic-bucket
+  fn:
+    type: aws:lambda/function:Function
+    properties:
+      name: probe-heuristic-fn
+      handler: index.handler
+      runtime: nodejs20.x
+      memorySize: 256
+      timeout: 10
+      role: arn:aws:iam::123456789012:role/probe-heuristic-role
+      code:
+        fn::fileArchive: ./classic-fn
+  cluster:
+    type: aws:eks/cluster:Cluster
+    properties:
+      name: probe-heuristic-eks
+      roleArn: arn:aws:iam::123456789012:role/probe-heuristic-eks-role
+      version: "1.31"
+      vpcConfig:
+        subnetIds:
+          - subnet-0123456789abcdef0
+          - subnet-0fedcba9876543210
+      upgradePolicy:
+        supportType: EXTENDED
+  alarm:
+    type: aws:cloudwatch/metricAlarm:MetricAlarm
+    properties:
+      name: probe-heuristic-alarm
+      comparisonOperator: GreaterThanThreshold
+      evaluationPeriods: 1
+      metricName: CPUUtilization
+      namespace: AWS/EC2
+      period: 300
+      statistic: Average
+      threshold: 80
+  logGroup:
+    type: aws:cloudwatch/logGroup:LogGroup
+    properties:
+      name: /probe/heuristic/app
+      retentionInDays: 14
+  instance:
+    type: aws:ec2/instance:Instance
+    properties:
+      ami: ami-0123456789abcdef0
+      instanceType: t3.micro
+      rootBlockDevice:
+        volumeSize: 100
+        volumeType: gp3
+      ebsBlockDevices:
+        - deviceName: /dev/sdf
+          volumeSize: 50
+          volumeType: gp2

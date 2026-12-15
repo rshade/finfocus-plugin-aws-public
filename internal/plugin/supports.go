@@ -104,7 +104,8 @@ func (p *AWSPublicPlugin) Supports( //nolint:funlen
 			SupportedMetrics: supportedMetrics,
 		}, nil
 
-	case serviceELB, serviceNATGW, serviceEIP, serviceCloudWatch, serviceEKSFargate, serviceFargate:
+	case serviceELB, serviceNATGW, serviceEIP, serviceCloudWatch, serviceEKSFargate, serviceFargate,
+		serviceLambdaWebFunction:
 		// Supported but no carbon estimation yet
 		p.traceLogger(traceID, "Supports").Info().
 			Str(pluginsdk.FieldResourceType, resource.GetResourceType()).
@@ -146,7 +147,7 @@ func (p *AWSPublicPlugin) Supports( //nolint:funlen
 			Msg("resource support check")
 
 		reason := fmt.Sprintf("Resource type %q not supported", resource.GetResourceType())
-		if strings.Contains(strings.ToLower(resource.GetResourceType()), "eks/capability") {
+		if strings.Contains(strings.ToLower(classicAWSType(resource.GetResourceType())), "eks/capability") {
 			reason = "EKS Capabilities are billed per capability hour and per managed resource and are not estimated yet"
 		}
 		return &pbc.SupportsResponse{

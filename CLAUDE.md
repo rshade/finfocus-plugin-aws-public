@@ -182,6 +182,42 @@ defaults when no SKU is present. ElastiCache fills `nodeType`. Lambda fills
 memory MB. DynamoDB fills `billingMode`. ELB fills `loadBalancerType`
 (`application` to `alb`, `network` to `nlb`, `gateway` to `gwlb`).
 
+`aws-native:` type tokens resolve in `internal/plugin/aws_native.go`.
+`classicAWSType` rewrites `aws-native:<mod>:<Res>` to
+`aws:<mod>/<lowerFirst(Res)>:<Res>`, and `normalizeResourceType` classifies
+that with the strict classic path. Some types are claimed before the per-service
+table: Elastic IPs, every `aws:iam/` type and the `ZeroCostPulumiPatterns`
+networking types (the last two at zero cost), EKS Fargate pods, ECS services,
+and the EKS cluster and node group, S3 bucket, and EFS file system paths. So
+`aws-native:iam:Role` is supported at $0 with no override. Everything else must
+be in `classicPricedPaths`, so a native token whose rewrite is not priced is
+refused without an entry. `awsNativeOverrides` is checked first. A classic
+entry renames a token to its real twin (`cloudwatch:Alarm`, `logs:LogGroup`,
+`rds:DbInstance`, `ec2:Volume`, which must reach `ebs/volume` so `EstimateCost`
+uses the EBS path).
+A service entry prices a token with no twin. `awsNativeDeclines` holds the five
+tokens whose twin is priced by the right service but whose estimator reads
+classic input names the aws-native schema does not carry (`dynamodb:Table`,
+`ecs:Service`, `efs:FileSystem`, `eks:Nodegroup`, `elasticache:ReplicationGroup`).
+Add a decline only with a test that proves the decision. Raw-type readers
+(`isCloudWatchAlarm`, `auroraResourceType`, `parsePulumiResourceType`,
+`setGrowthHint`, the reason in `Supports`) go through `classicAWSType`.
+To add a priced token, use a genuine descriptor in
+`internal/plugin/testdata/aws_native_heuristic/` and a twin-parity test.
+Rewrite-correct tokens need no entry. Tokens that must stay refused go in
+`internal/plugin/testdata/aws_native_heuristic/unsupported.txt`, which
+`TestAWSNativeTokens_EveryRPCRefusesUnsupported` checks.
+`aws-native:lambda:WebFunction` is usage-based: supported, $0, and SKU-optional,
+and it never takes a Lambda function rate.
+An `aws-native` instance's disks come from `blockDeviceMappings`
+(`internal/plugin/ec2_block_devices.go`). Every entry with an `ebs` block is
+priced at its EBS GB-month rate, labeled by device name; none is guessed to be
+the root. Instance store and `noDevice` entries have no `ebs` block and add
+nothing. Attributes are read before the `blockDeviceMappings.<n>.*` tags; the
+plain `blockDeviceMappings` tag is a lossy string and is never parsed. Classic
+`rootBlockDevice` is priced the same way, and classic `ebsBlockDevices` is not
+priced.
+
 Do not log `attributes`. Tag logs go through `sanitizeTagsForLogging`.
 Production `GetTags()` calls stay in `inputs.go` and in those log lines.
 `TestProductionGetTagsStayInInputs` enforces that.
