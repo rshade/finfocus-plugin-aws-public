@@ -109,30 +109,30 @@ func loadAWSNativeUnsupportedTokens(t *testing.T) []string {
 }
 
 // TestAWSNativeTokens_EveryRPCRefusesUnsupported checks that every token in the
-// unsupported list is refused by every cost RPC. The request carries only the
-// type, since an unsupported token must be refused without any attribute.
+// unsupported list is refused by every cost RPC. The request carries the type
+// and a SKU only: without a SKU, request validation rejects it before the type
+// is read, and the refusal would go untested. The SKU prices an EC2 instance,
+// so a token that wrongly reaches that path gets a cost.
 func TestAWSNativeTokens_EveryRPCRefusesUnsupported(t *testing.T) {
 	plugin := newAWSNativeHeuristicPlugin()
 	from := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	for _, token := range loadAWSNativeUnsupportedTokens(t) {
 		t.Run(token, func(t *testing.T) {
-			d := &pbc.ResourceDescriptor{Provider: "aws", ResourceType: token, Region: "us-east-1"}
+			d := &pbc.ResourceDescriptor{Provider: "aws", ResourceType: token, Region: "us-east-1", Sku: "t3.micro"}
 
 			supports, err := plugin.Supports(t.Context(), &pbc.SupportsRequest{Resource: d})
 			require.NoError(t, err)
 			assert.False(t, supports.GetSupported(), "unsupported token %s must be refused", token)
 
 			cost, err := plugin.GetProjectedCost(t.Context(), &pbc.GetProjectedCostRequest{Resource: d})
-			if err == nil {
-				assert.Zero(t, cost.GetCostPerMonth())
-				assert.Contains(t, cost.GetBillingDetail(), "not supported")
-			}
+			require.NoError(t, err)
+			assert.Zero(t, cost.GetCostPerMonth())
+			assert.Contains(t, cost.GetBillingDetail(), "not supported")
 
 			spec, err := plugin.GetPricingSpec(t.Context(), &pbc.GetPricingSpecRequest{Resource: d})
-			if err == nil {
-				assert.Contains(t, spec.GetSpec().GetDescription(), "not supported")
-			}
+			require.NoError(t, err)
+			assert.Contains(t, spec.GetSpec().GetDescription(), "not supported")
 
 			actual, err := plugin.GetActualCost(t.Context(), &pbc.GetActualCostRequest{
 				ResourceId: token,
@@ -140,10 +140,9 @@ func TestAWSNativeTokens_EveryRPCRefusesUnsupported(t *testing.T) {
 				End:        timestamppb.New(from.Add(HoursPerMonthProd * time.Hour)),
 				Resource:   d,
 			})
-			if err == nil {
-				for _, r := range actual.GetResults() {
-					assert.Zero(t, r.GetCost())
-				}
+			require.NoError(t, err)
+			for _, r := range actual.GetResults() {
+				assert.Zero(t, r.GetCost())
 			}
 		})
 	}
