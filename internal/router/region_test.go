@@ -10,6 +10,7 @@ func TestValidateRegion(t *testing.T) {
 	}{
 		{"standard", "us-east-1", true},
 		{"govcloud", "us-gov-west-1", true},
+		{"govcloud east", "us-gov-east-1", true},
 		{"empty", "", false},
 		{"bad format", "use1", false},
 		{"path traversal", "../us-east-1", false},

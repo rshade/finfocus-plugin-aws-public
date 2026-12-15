@@ -762,6 +762,31 @@ func TestPlugin_HandleDryRun_RegionUnavailable(t *testing.T) {
 	assert.Contains(t, resp.GetConfigurationErrors()[0], "us-east-1")
 }
 
+// TestPlugin_HandleDryRun_GovCloudRegionAccepted verifies that GovCloud regions
+// pass region validation and reach the child launch step: the failure names the
+// region rather than rejecting it as malformed.
+func TestPlugin_HandleDryRun_GovCloudRegionAccepted(t *testing.T) {
+	for _, region := range []string{"us-gov-west-1", "us-gov-east-1"} {
+		t.Run(region, func(t *testing.T) {
+			r := NewPlugin("1.0.0", zerolog.New(zerolog.NewTestWriter(t)), t.TempDir(), true, nil)
+
+			resp, err := r.HandleDryRun(context.Background(), &pbc.DryRunRequest{
+				Resource: &pbc.ResourceDescriptor{
+					Provider:     "aws",
+					ResourceType: "ec2",
+					Sku:          "m5.large",
+					Region:       region,
+				},
+			})
+
+			require.NoError(t, err)
+			require.Len(t, resp.GetConfigurationErrors(), 1)
+			assert.Contains(t, resp.GetConfigurationErrors()[0], region)
+			assert.NotContains(t, resp.GetConfigurationErrors()[0], "invalid region")
+		})
+	}
+}
+
 // TestGetTraceID_FromContext verifies trace_id extraction from gRPC metadata.
 func TestGetTraceID_FromContext(t *testing.T) {
 	logger := zerolog.New(zerolog.NewTestWriter(t))
