@@ -23,8 +23,10 @@ import (
 	"fmt"
 	"go/format"
 	"io"
+	"math"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,6 +73,14 @@ func GetGridFactor(region string) float64 {
 	return DefaultGridFactor
 }
 `
+)
+
+var (
+	// errUnsafeCSV marks upstream CSV text that must never reach generated source.
+	errUnsafeCSV = errors.New("unsafe text in grid factor CSV")
+
+	regionPattern = regexp.MustCompile(`^[a-z0-9-]+$`)
+	notePattern   = regexp.MustCompile(`^[A-Za-z0-9 ._(),/-]*$`)
 )
 
 // AWSRegionMapping maps AWS region codes to their location descriptions
@@ -124,6 +134,10 @@ func main() {
 	fmt.Printf("Source: %s\n", ccfGridFactorsURL)
 
 	factors, err := fetchGridFactors()
+	if errors.Is(err, errUnsafeCSV) {
+		fmt.Fprintf(os.Stderr, "Refusing to generate from untrusted CSV: %v\n", err)
+		os.Exit(1)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error fetching grid factors: %v\n", err)
 		fmt.Println("Using default/existing values instead...")
@@ -215,24 +229,43 @@ func parseGridFactorsCSV(r io.Reader) ([]GridFactor, error) {
 		if len(row) < 4 {
 			continue
 		}
-		region := strings.TrimSpace(row[0])
-		info, ok := AWSRegionMapping[region]
-		if !ok {
-			continue
+		gf, ok, rowErr := gridFactorFromRow(row)
+		if rowErr != nil {
+			return nil, rowErr
 		}
-		factor, parseErr := strconv.ParseFloat(strings.TrimSpace(row[3]), 64)
-		if parseErr != nil {
-			return nil, fmt.Errorf("region %s: invalid factor %q: %w", region, row[3], parseErr)
+		if ok {
+			factors = append(factors, gf)
 		}
-		factors = append(factors, GridFactor{
-			Region:   region,
-			Factor:   factor,
-			Location: info.location,
-			Note:     strings.TrimSpace(row[2]),
-		})
 	}
 
 	return factors, nil
+}
+
+// gridFactorFromRow validates one CSV row and converts it to a GridFactor. The
+// bool is false for regions outside AWSRegionMapping. Text that will be written
+// into generated source is checked against an allow-list and rejected, never
+// stripped, so a poisoned upstream is noticed.
+func gridFactorFromRow(row []string) (GridFactor, bool, error) {
+	region := strings.TrimSpace(row[0])
+	if !regionPattern.MatchString(region) {
+		return GridFactor{}, false, fmt.Errorf("%w: region %q", errUnsafeCSV, region)
+	}
+	info, ok := AWSRegionMapping[region]
+	if !ok {
+		return GridFactor{}, false, nil
+	}
+	factor, err := strconv.ParseFloat(strings.TrimSpace(row[3]), 64)
+	if err != nil {
+		return GridFactor{}, false, fmt.Errorf("region %s: invalid factor %q: %w", region, row[3], err)
+	}
+	if math.IsNaN(factor) || math.IsInf(factor, 0) {
+		return GridFactor{}, false, fmt.Errorf("%w: region %s: non-finite factor %q", errUnsafeCSV, region, row[3])
+	}
+	note := strings.TrimSpace(row[2])
+	if !notePattern.MatchString(note) {
+		return GridFactor{}, false, fmt.Errorf("%w: region %s: NERC Region field %q", errUnsafeCSV, region, note)
+	}
+	return GridFactor{Region: region, Factor: factor, Location: info.location, Note: note}, true, nil
 }
 
 // getDefaultFactors returns the default/current grid factors.

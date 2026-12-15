@@ -35,3 +35,26 @@ func TestParseGridFactorsCSV_Errors(t *testing.T) {
 	_, err = parseGridFactorsCSV(strings.NewReader(badFactor))
 	require.Error(t, err)
 }
+
+// TestParseGridFactorsCSV_RejectsUnsafeText verifies that upstream text that
+// could end a generated comment or otherwise inject code is rejected, naming
+// the region, instead of being stripped.
+func TestParseGridFactorsCSV_RejectsUnsafeText(t *testing.T) {
+	const header = "Region,Country,NERC Region,CO2e,Source\n"
+	tests := map[string]string{
+		"newline code in note": "us-east-1,US,\"SERC\nfunc init() { panic(1) }\",0.0004,EPA\n",
+		"carriage return":      "us-east-1,US,\"SERC\r// x\",0.0004,EPA\n",
+		"bad region":           "\"us-east-1; x\",US,SERC,0.0004,EPA\n",
+		"non-finite factor":    "us-east-1,US,SERC,NaN,EPA\n",
+	}
+	for name, row := range tests {
+		t.Run(name, func(t *testing.T) {
+			factors, err := parseGridFactorsCSV(strings.NewReader(header + row))
+			require.ErrorIs(t, err, errUnsafeCSV)
+			assert.Nil(t, factors)
+		})
+	}
+
+	_, err := parseGridFactorsCSV(strings.NewReader(header + tests["newline code in note"]))
+	assert.Contains(t, err.Error(), "us-east-1")
+}
