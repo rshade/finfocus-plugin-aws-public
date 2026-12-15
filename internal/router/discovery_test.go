@@ -138,6 +138,8 @@ func TestBinaryPattern_Matches(t *testing.T) {
 		{"no region", "finfocus-plugin-aws-public", ""},
 		{"empty region", "finfocus-plugin-aws-public-", ""},
 		{"unrelated", "some-other-binary", ""},
+		{"binary temp file", ".finfocus-plugin-aws-public-us-east-1.123456.tmp", ""},
+		{"archive temp file", ".finfocus-plugin-aws-public_1.0.0_Linux_x86_64_us-east-1.tar.gz.123456.tmp", ""},
 	}
 
 	for _, tt := range tests {

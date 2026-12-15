@@ -3,17 +3,25 @@ package router
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -243,6 +251,10 @@ func TestDownloader_Download_ChecksumMismatch(t *testing.T) {
 	_, err := d.Download(context.Background(), region)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "SHA256 mismatch")
+
+	entries, readErr := os.ReadDir(targetDir)
+	require.NoError(t, readErr)
+	assert.Empty(t, entries, "a rejected archive should leave no files behind")
 }
 
 // TestDownloader_Download_MissingChecksum verifies that download succeeds with a
@@ -392,4 +404,304 @@ func createTestZip(t *testing.T, filename string, content []byte) []byte {
 	data, err := os.ReadFile(tmpFile)
 	require.NoError(t, err)
 	return data
+}
+
+// TestDownloader_Download_ConcurrentSharedTargetDir verifies that two router processes
+// sharing one binary directory can install the same region binary at the same time.
+//
+// Issue #536: two FinFocus cold starts that share one HOME each launch a router, and
+// both download the us-east-1 archive into the same directory. When both wrote to the
+// fixed archive path, the second os.Create truncated the first download mid-stream and
+// the first process's cleanup deleted the file the second was still writing, so one or
+// both downloads failed with a SHA256 mismatch or a missing file.
+//
+// Test workflow:
+//  1. Builds a tar.gz archive around an incompressible binary and publishes its checksum
+//  2. Serves the archive slowly in flushed chunks; the first request streams half its
+//     body before the second request receives its headers, and the second body starts
+//     only after the first has finished, so a shared archive path is always truncated
+//     under the first download
+//  3. Runs Download from two Downloaders that share one target directory, concurrently
+//  4. Asserts both succeed, the binary bytes match the archive entry, and the directory
+//     holds only the binary (no archive and no temp files)
+func TestDownloader_Download_ConcurrentSharedTargetDir(t *testing.T) {
+	targetDir := t.TempDir()
+	region := "us-east-1"
+	binaryName := fmt.Sprintf("finfocus-plugin-aws-public-%s", region)
+	binaryContent := make([]byte, 256*1024)
+	_, err := rand.Read(binaryContent)
+	require.NoError(t, err)
+
+	logger := zerolog.New(zerolog.NewTestWriter(t))
+	first := NewDownloader("1.0.0", targetDir, logger)
+	second := NewDownloader("1.0.0", targetDir, logger)
+	archiveName := first.archiveName(region)
+	archiveBytes := createTestArchive(t, archiveName, binaryName, binaryContent)
+	sum := sha256.Sum256(archiveBytes)
+	checksumContent := fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), archiveName)
+
+	server := httptest.NewServer(newStaggeredArchiveHandler(t, archiveName, archiveBytes, checksumContent))
+	defer server.Close()
+	first.baseURL = server.URL
+	second.baseURL = server.URL
+
+	paths := make([]string, 2)
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i, d := range []*Downloader{first, second} {
+		wg.Go(func() {
+			paths[i], errs[i] = d.Download(context.Background(), region)
+		})
+	}
+	wg.Wait()
+
+	for i := range errs {
+		require.NoError(t, errs[i], "downloader %d", i)
+		assert.Equal(t, filepath.Join(targetDir, binaryName), paths[i])
+	}
+	content, err := os.ReadFile(filepath.Join(targetDir, binaryName))
+	require.NoError(t, err)
+	assert.True(t, bytes.Equal(binaryContent, content), "installed binary differs from the archive entry")
+
+	entries, err := os.ReadDir(targetDir)
+	require.NoError(t, err)
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	assert.Equal(t, []string{binaryName}, names, "only the installed binary should remain")
+}
+
+// newStaggeredArchiveHandler serves checksums.txt immediately and the archive in chunks,
+// ordering two concurrent archive requests so that their writes to a shared path overlap.
+//
+// The first archive request waits for the second to arrive, then streams half of its
+// body. Only then does the second request send its headers (which is when a client
+// creates its output file). The second body starts after the first response is complete.
+// Every wait is bounded so a broken client cannot hang the test.
+func newStaggeredArchiveHandler(t *testing.T, archiveName string, archive []byte, checksums string) http.Handler {
+	t.Helper()
+
+	const (
+		chunkCount = 64
+		chunkDelay = 2 * time.Millisecond
+		waitLimit  = 5 * time.Second
+	)
+	var arrivals atomic.Int32
+	bothArrived := make(chan struct{})
+	firstHalfSent := make(chan struct{})
+	firstDone := make(chan struct{})
+
+	wait := func(ch <-chan struct{}, what string) bool {
+		select {
+		case <-ch:
+			return true
+		case <-time.After(waitLimit):
+			t.Errorf("timed out waiting for %s", what)
+			return false
+		}
+	}
+	stream := func(w http.ResponseWriter, from, to int) {
+		flusher := w.(http.Flusher)
+		chunk := (len(archive) + chunkCount - 1) / chunkCount
+		for off := from; off < to; off += chunk {
+			_, _ = w.Write(archive[off:min(off+chunk, to)])
+			flusher.Flush()
+			time.Sleep(chunkDelay)
+		}
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1.0.0/checksums.txt":
+			fmt.Fprint(w, checksums)
+			return
+		case "/v1.0.0/" + archiveName:
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+
+		w.Header().Set("Content-Length", strconv.Itoa(len(archive)))
+		half := len(archive) / 2
+		if arrivals.Add(1) == 1 {
+			if !wait(bothArrived, "the second archive request") {
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			stream(w, 0, half)
+			time.Sleep(20 * time.Millisecond)
+			close(firstHalfSent)
+			stream(w, half, len(archive))
+			close(firstDone)
+			return
+		}
+
+		close(bothArrived)
+		if !wait(firstHalfSent, "the first half of the first archive") {
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		if !wait(firstDone, "the first archive to finish") {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+		stream(w, 0, len(archive))
+	})
+}
+
+// TestDownloader_Download_ZipArchive verifies that a .zip release archive downloaded
+// through Download is extracted with the zip reader.
+//
+// The archive is saved under a temp name that has no .zip suffix, so the format must
+// come from the release archive name and not from the path on disk. Without that, every
+// Windows download would reach the tar.gz reader and fail.
+//
+// Test workflow:
+//  1. Forces the Windows archive name, which ends in .zip
+//  2. Serves a zip that holds the .exe binary, with its checksum
+//  3. Calls Download and asserts the .exe is installed with the archived bytes
+func TestDownloader_Download_ZipArchive(t *testing.T) {
+	targetDir := t.TempDir()
+	region := "us-east-1"
+	binaryName := fmt.Sprintf("finfocus-plugin-aws-public-%s.exe", region)
+	binaryContent := []byte("MZ test windows binary")
+
+	logger := zerolog.New(zerolog.NewTestWriter(t))
+	d := NewDownloader("1.0.0", targetDir, logger)
+	d.goos = "windows"
+	archiveName := d.archiveName(region)
+	require.True(t, strings.HasSuffix(archiveName, ".zip"), "archive name %s", archiveName)
+
+	archiveBytes := createTestArchive(t, archiveName, binaryName, binaryContent)
+	sum := sha256.Sum256(archiveBytes)
+	checksumContent := fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), archiveName)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1.0.0/checksums.txt":
+			fmt.Fprint(w, checksumContent)
+		case "/v1.0.0/" + archiveName:
+			w.Write(archiveBytes)
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	d.baseURL = server.URL
+
+	path, err := d.Download(context.Background(), region)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(targetDir, binaryName), path)
+
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, binaryContent, content)
+}
+
+// TestInstallAtomic verifies how installAtomic installs a temp file and handles a
+// failed rename.
+//
+// A failed rename is accepted only when the destination is already a non-empty
+// regular file: on Windows a running binary cannot be replaced, and another router
+// may have installed the same binary first. An empty file, a missing file, a
+// directory, or a dangling symlink at the destination is an error. In every case the
+// temp file is removed.
+//
+// Test workflow:
+//  1. Writes the temp file and sets up the destination for the row
+//  2. Calls installAtomic with the row's rename function
+//  3. Asserts the temp file is gone, then checks the returned path or error and the
+//     installed bytes and mode
+func TestInstallAtomic(t *testing.T) {
+	errRename := errors.New("rename refused")
+	failingRename := func(string, string) error { return errRename }
+
+	tests := []struct {
+		name      string
+		setupDest func(t *testing.T, dest string)
+		rename    func(string, string) error
+		wantErr   bool
+		wantBytes []byte
+	}{
+		{
+			name:      "rename succeeds",
+			setupDest: func(*testing.T, string) {},
+			rename:    os.Rename,
+			wantBytes: []byte("new binary"),
+		},
+		{
+			name: "rename fails over non-empty regular file",
+			setupDest: func(t *testing.T, dest string) {
+				require.NoError(t, os.WriteFile(dest, []byte("running binary"), 0o755))
+			},
+			rename:    failingRename,
+			wantBytes: []byte("running binary"),
+		},
+		{
+			name: "rename fails over empty file",
+			setupDest: func(t *testing.T, dest string) {
+				require.NoError(t, os.WriteFile(dest, nil, 0o755))
+			},
+			rename:  failingRename,
+			wantErr: true,
+		},
+		{
+			name:      "rename fails with no destination",
+			setupDest: func(*testing.T, string) {},
+			rename:    failingRename,
+			wantErr:   true,
+		},
+		{
+			name: "rename fails over directory",
+			setupDest: func(t *testing.T, dest string) {
+				require.NoError(t, os.Mkdir(dest, 0o755))
+			},
+			rename:  failingRename,
+			wantErr: true,
+		},
+		{
+			name: "rename fails over dangling symlink",
+			setupDest: func(t *testing.T, dest string) {
+				if runtime.GOOS == "windows" {
+					t.Skip("symlinks need extra privileges on Windows")
+				}
+				require.NoError(t, os.Symlink(filepath.Join(filepath.Dir(dest), "missing"), dest))
+			},
+			rename:  failingRename,
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			dest := filepath.Join(dir, "finfocus-plugin-aws-public-us-east-1")
+			tmp := filepath.Join(dir, ".finfocus-plugin-aws-public-us-east-1.123.tmp")
+			require.NoError(t, os.WriteFile(tmp, []byte("new binary"), 0o600))
+			tt.setupDest(t, dest)
+
+			got, err := installAtomic(tmp, dest, tt.rename)
+
+			assert.NoFileExists(t, tmp, "temp file should be removed")
+			if tt.wantErr {
+				require.ErrorIs(t, err, errRename)
+				assert.Empty(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, dest, got)
+			content, readErr := os.ReadFile(dest)
+			require.NoError(t, readErr)
+			assert.Equal(t, tt.wantBytes, content)
+			if runtime.GOOS != "windows" {
+				info, statErr := os.Stat(dest)
+				require.NoError(t, statErr)
+				assert.NotZero(t, info.Mode()&0o111, "installed binary should be executable")
+			}
+		})
+	}
 }
