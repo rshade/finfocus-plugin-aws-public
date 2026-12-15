@@ -218,17 +218,17 @@ generation mixes:
 
 | Region | Grid Factor | Relative |
 |--------|-------------|----------|
-| eu-north-1 (Sweden) | 0.0000088 | Cleanest (hydro) |
-| sa-east-1 (Brazil) | 0.0000617 | Very clean (hydro) |
-| ca-central-1 (Canada) | 0.00012 | Clean |
-| eu-west-1 (Ireland) | 0.0002786 | Moderate |
-| us-west-2 (Oregon) | 0.000322 | Moderate |
-| us-east-1 (Virginia) | 0.000379 | Average |
-| ap-southeast-1 (Singapore) | 0.000408 | Above average |
+| eu-north-1 (Sweden) | 0.000008 | Cleanest (hydro) |
+| sa-east-1 (Brazil) | 0.000074 | Very clean (hydro) |
+| ca-central-1 (Canada) | 0.00013 | Clean |
+| eu-west-1 (Ireland) | 0.000316 | Moderate |
+| us-west-2 (Oregon) | 0.000350861 | Moderate |
+| us-east-1 (Virginia) | 0.000415755 | Average |
+| ap-southeast-1 (Singapore) | 0.0004085 | Above average |
 | ap-south-1 (Mumbai) | 0.000708 | High (coal) |
 
-**Implication:** Running the same workload in eu-north-1 (~0.0000088 tCO2e/kWh, hydro)
-vs ap-south-1 (~0.000708 tCO2e/kWh, coal) can result in **80× less carbon emissions**.
+**Implication:** Running the same workload in eu-north-1 (~0.000008 tCO2e/kWh, hydro)
+vs ap-south-1 (~0.000708 tCO2e/kWh, coal) can result in **88× less carbon emissions**.
 
 ## Utilization
 

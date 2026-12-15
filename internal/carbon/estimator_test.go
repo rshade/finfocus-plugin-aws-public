@@ -111,7 +111,7 @@ func TestEstimator_EstimateCarbonGrams_KnownInstance(t *testing.T) {
 	assert.Equal(t, 2, spec.VCPUCount)
 	assert.InDelta(t, 1.21, spec.MinWatts, 1e-9)
 	assert.InDelta(t, 9.96, spec.MaxWatts, 1e-9)
-	want := cpuCarbonGrams(spec.MinWatts, spec.MaxWatts, spec.VCPUCount, 0.5, 0.000379, 730)
+	want := cpuCarbonGrams(spec.MinWatts, spec.MaxWatts, spec.VCPUCount, 0.5, 0.000415755, 730)
 	assert.InDelta(t, want, carbon, 1e-4)
 }
 
@@ -169,8 +169,8 @@ func TestGetGridFactor(t *testing.T) {
 		region     string
 		wantFactor float64
 	}{
-		{"us-east-1", 0.000379},
-		{"eu-north-1", 0.0000088},
+		{"us-east-1", 0.000415755},
+		{"eu-north-1", 0.000008},
 		{"ap-south-1", 0.000708},
 		{"unknown-region", DefaultGridFactor},
 	}
@@ -306,7 +306,7 @@ func TestEstimator_EstimateCarbonGramsWithBreakdown(t *testing.T) {
 
 			const utilization = 0.5
 			const hours = 730.0
-			const grid = 0.000379
+			const grid = 0.000415755
 			wantCPU := cpuCarbonGrams(spec.MinWatts, spec.MaxWatts, spec.VCPUCount, utilization, grid, hours)
 			assert.InDelta(t, wantCPU, cpuCarbon, 1e-3)
 

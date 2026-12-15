@@ -4,22 +4,31 @@ package carbon
 // Values are in metric tons CO2eq per kWh.
 //
 // Source: Cloud Carbon Footprint methodology
-// Data vintage: 2024 (update annually using: go run ./tools/update-grid-factors)
+// Data vintage: 2026 (update annually using: go run ./tools/update-grid-factors)
 // Reference: https://www.cloudcarbonfootprint.org/docs/methodology
 // CCF Data: https://github.com/cloud-carbon-footprint/cloud-carbon-coefficients/tree/main/data
 var GridEmissionFactors = map[string]float64{
-	"us-east-1":      0.000379,  // Virginia (SERC)
-	"us-east-2":      0.000411,  // Ohio (RFC)
-	"us-west-1":      0.000322,  // N. California (WECC)
-	"us-west-2":      0.000322,  // Oregon (WECC)
-	"ca-central-1":   0.00012,   // Canada
-	"eu-west-1":      0.0002786, // Ireland
-	"eu-north-1":     0.0000088, // Sweden (very low carbon)
-	"ap-southeast-1": 0.000408,  // Singapore
-	"ap-southeast-2": 0.00079,   // Sydney
-	"ap-northeast-1": 0.000506,  // Tokyo
-	"ap-south-1":     0.000708,  // Mumbai
-	"sa-east-1":      0.0000617, // São Paulo (very low carbon)
+	"af-south-1":     0.000928,    // Cape Town
+	"ap-east-1":      0.00081,     // Hong Kong
+	"ap-northeast-1": 0.000506,    // Tokyo
+	"ap-northeast-2": 0.0005,      // Seoul
+	"ap-northeast-3": 0.000506,    // Osaka
+	"ap-south-1":     0.000708,    // Mumbai
+	"ap-southeast-1": 0.0004085,   // Singapore
+	"ap-southeast-2": 0.00079,     // Sydney
+	"ca-central-1":   0.00013,     // Canada
+	"eu-central-1":   0.000338,    // Frankfurt
+	"eu-north-1":     0.000008,    // Sweden
+	"eu-south-1":     0.000233,    // Milan
+	"eu-west-1":      0.000316,    // Ireland
+	"eu-west-2":      0.000228,    // London
+	"eu-west-3":      0.000052,    // Paris
+	"me-south-1":     0.000732,    // Bahrain
+	"sa-east-1":      0.000074,    // São Paulo
+	"us-east-1":      0.000415755, // Virginia (SERC)
+	"us-east-2":      0.000440187, // Ohio (RFC)
+	"us-west-1":      0.000350861, // N. California (WECC)
+	"us-west-2":      0.000350861, // Oregon (WECC)
 }
 
 // DefaultGridFactor is used when a region doesn't have a specific factor.

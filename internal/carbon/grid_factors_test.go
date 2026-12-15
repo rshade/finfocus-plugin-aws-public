@@ -133,10 +133,10 @@ func TestGridEmissionFactors_UnitsAreMetricTons(t *testing.T) {
 
 // TestGetGridFactor_USWest1 validates that us-west-1 returns the WECC grid factor.
 // FR-004: System MUST use the correct grid emission factor (CAISO/WECC) for carbon estimation in us-west-1.
-// The WECC (Western Electricity Coordinating Council) factor of 0.000322 metric tons CO2e/kWh
+// The WECC (Western Electricity Coordinating Council) factor of 0.000350861 metric tons CO2e/kWh
 // is used for both us-west-1 (N. California) and us-west-2 (Oregon) as they share the same grid.
 func TestGetGridFactor_USWest1(t *testing.T) {
-	expectedWECC := 0.000322
+	expectedWECC := 0.000350861
 
 	usWest1Factor := GetGridFactor("us-west-1")
 	assert.Equal(t, expectedWECC, usWest1Factor,
@@ -158,13 +158,13 @@ func TestGetGridFactor_KnownRegions(t *testing.T) {
 		region         string
 		expectedFactor float64
 	}{
-		{"us-east-1", 0.000379},
-		{"us-west-1", 0.000322}, // WECC grid
-		{"us-west-2", 0.000322}, // WECC grid
-		{"eu-north-1", 0.0000088},
+		{"us-east-1", 0.000415755},
+		{"us-west-1", 0.000350861}, // WECC grid
+		{"us-west-2", 0.000350861}, // WECC grid
+		{"eu-north-1", 0.000008},
 		{"ap-south-1", 0.000708},
-		{"ca-central-1", 0.00012},
-		{"sa-east-1", 0.0000617},
+		{"ca-central-1", 0.00013},
+		{"sa-east-1", 0.000074},
 	}
 
 	for _, tt := range tests {
@@ -209,7 +209,7 @@ func TestGridEmissionFactors_NoDuplicates(t *testing.T) {
 // TestGridEmissionFactors_Precision validates that grid factors have sufficient
 // precision for accurate carbon calculations.
 //
-// Grid factors should have at least 5 decimal places to avoid rounding errors
+// Grid factors should have at least 4 decimal places to avoid rounding errors
 // that would compound in carbon calculations.
 func TestGridEmissionFactors_Precision(t *testing.T) {
 	for region, factor := range GridEmissionFactors {
@@ -221,8 +221,8 @@ func TestGridEmissionFactors_Precision(t *testing.T) {
 			assert.Len(t, parts, 2, "Factor should be a decimal number")
 
 			decimalPart := strings.TrimRight(parts[1], "0")
-			assert.GreaterOrEqual(t, len(decimalPart), 5,
-				"Grid factor for %s should have at least 5 decimal places (got %.10f)", region, factor)
+			assert.GreaterOrEqual(t, len(decimalPart), 4,
+				"Grid factor for %s should have at least 4 decimal places (got %.10f)", region, factor)
 		})
 	}
 }

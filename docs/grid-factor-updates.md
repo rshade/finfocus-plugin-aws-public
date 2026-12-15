@@ -11,12 +11,12 @@ critical for accurate carbon estimation as they vary significantly by region:
 
 | Region | Grid Factor | Description |
 |--------|-------------|-------------|
-| eu-north-1 | 0.0000088 | Sweden - Very clean (hydroelectric) |
-| sa-east-1 | 0.0000617 | Brazil - Clean (hydroelectric) |
-| us-east-1 | 0.000379 | Virginia - Mixed grid |
+| eu-north-1 | 0.000008 | Sweden - Very clean (hydroelectric) |
+| sa-east-1 | 0.000074 | Brazil - Clean (hydroelectric) |
+| us-east-1 | 0.000415755 | Virginia - Mixed grid |
 | ap-south-1 | 0.000708 | Mumbai - Coal-heavy grid |
 
-Regional variation can cause **80× differences** in carbon footprint for the
+Regional variation can cause **88× differences** in carbon footprint for the
 same workload.
 
 ## Update Frequency
@@ -46,7 +46,7 @@ maintains a comprehensive dataset of grid emission factors.
 
 **Repository:** [cloud-carbon-coefficients](https://github.com/cloud-carbon-footprint/cloud-carbon-coefficients)
 
-**Data file:** `data/grid-emissions-factors-aws.json`
+**Data file:** `data/grid-emissions-factors-aws.csv`
 
 ### Secondary: EPA eGRID (US Regions Only)
 
@@ -133,8 +133,8 @@ If the automatic tool fails, you can manually update `internal/carbon/grid_facto
 
 ```go
 var GridEmissionFactors = map[string]float64{
-    "us-east-1":      0.000379,    // Virginia (SERC)
-    "us-east-2":      0.000411,    // Ohio (RFC)
+    "us-east-1":      0.000415755, // Virginia (SERC)
+    "us-east-2":      0.000440187, // Ohio (RFC)
     // ... other regions
 }
 ```

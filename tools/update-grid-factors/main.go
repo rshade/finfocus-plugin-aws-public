@@ -17,28 +17,32 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/csv"
+	"errors"
 	"flag"
 	"fmt"
+	"go/format"
+	"io"
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	// CCF grid factors URL - this points to the emissions factors JSON
-	// Note: CCF uses a structured data format in their repository.
-	ccfGridFactorsURL = "https://raw.githubusercontent.com/cloud-carbon-footprint/cloud-carbon-coefficients/main/data/grid-emissions-factors-aws.json"
+	// CCF grid factors URL - the AWS emissions factors CSV with the columns
+	// Region, Country, NERC Region, CO2e (metric ton/kWh), Source.
+	ccfGridFactorsURL = "https://raw.githubusercontent.com/cloud-carbon-footprint/cloud-carbon-coefficients/main/data/grid-emissions-factors-aws.csv"
 
 	// Fallback: EPA eGRID data for US regions
 	// https://www.epa.gov/egrid/power-profiler
 
 	// Valid range for grid factors (metric tons CO2e per kWh).
-	minValidFactor = 0.0     // Some regions like Iceland have near-zero carbon grids
-	maxValidFactor = 2.0     // No grid should exceed 2 metric tons CO2e per kWh
-	defaultFactor  = 0.00039 // Global average
+	minValidFactor = 0.0        // Some regions like Iceland have near-zero carbon grids
+	maxValidFactor = 2.0        // No grid should exceed 2 metric tons CO2e per kWh
+	defaultFactor  = 0.00039278 // Global average
 
 	// Template for generating grid_factors.go.
 	fileTemplate = `package carbon
@@ -47,17 +51,15 @@ const (
 // Values are in metric tons CO2eq per kWh.
 //
 // Source: Cloud Carbon Footprint methodology
-// Data vintage: %s (update annually from CCF repository)
+// Data vintage: %s (update annually using: go run ./tools/update-grid-factors)
 // Reference: https://www.cloudcarbonfootprint.org/docs/methodology
-//
-// To update these values, run:
-//   go run ./tools/update-grid-factors
+// CCF Data: https://github.com/cloud-carbon-footprint/cloud-carbon-coefficients/tree/main/data
 var GridEmissionFactors = map[string]float64{
 %s}
 
 // DefaultGridFactor is used when a region doesn't have a specific factor.
 // This is the global average from CCF.
-const DefaultGridFactor = %.8f
+const DefaultGridFactor = %s
 
 // GetGridFactor returns the grid carbon emission factor for the given AWS region
 // in metric tons CO2e per kWh. If the region is not listed in GridEmissionFactors,
@@ -110,12 +112,6 @@ type GridFactor struct {
 	Note     string
 }
 
-// CCFGridData represents the structure of CCF's grid emission factors JSON.
-type CCFGridData struct {
-	Region       string  `json:"region"`
-	MtCO2ePerKwh float64 `json:"mtCO2ePerKwh"`
-}
-
 func main() {
 	dryRun := flag.Bool("dry-run", false, "Print changes without writing to file")
 	validate := flag.Bool("validate", true, "Validate fetched values are within expected range")
@@ -141,7 +137,11 @@ func main() {
 	}
 
 	// Generate the file content
-	content := generateGridFactorsFile(factors)
+	content, err := generateGridFactorsFile(factors)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error generating file: %v\n", err)
+		os.Exit(1)
+	}
 
 	if *dryRun {
 		fmt.Println("\n--- Dry run output ---")
@@ -183,21 +183,51 @@ func fetchGridFactors() ([]GridFactor, error) {
 		return nil, fmt.Errorf("unexpected status: %d", resp.StatusCode)
 	}
 
-	var ccfData []CCFGridData
-	if decodeErr := json.NewDecoder(resp.Body).Decode(&ccfData); decodeErr != nil {
-		return nil, fmt.Errorf("failed to decode JSON: %w", decodeErr)
+	return parseGridFactorsCSV(resp.Body)
+}
+
+// parseGridFactorsCSV parses the CCF AWS grid emissions CSV and returns the
+// factors for the regions listed in AWSRegionMapping. The factor column is
+// already in metric tons CO2e per kWh, so no unit conversion is applied.
+func parseGridFactorsCSV(r io.Reader) ([]GridFactor, error) {
+	reader := csv.NewReader(r)
+	reader.FieldsPerRecord = -1
+
+	header, err := reader.Read()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read CSV header: %w", err)
+	}
+	if len(header) < 4 || !strings.EqualFold(strings.TrimSpace(header[0]), "Region") {
+		return nil, fmt.Errorf("unexpected CSV header: %v", header)
 	}
 
 	var factors []GridFactor
-	for _, d := range ccfData {
-		// Only include regions we support
-		if info, ok := AWSRegionMapping[d.Region]; ok {
-			factors = append(factors, GridFactor{
-				Region:   d.Region,
-				Factor:   d.MtCO2ePerKwh,
-				Location: info.location,
-			})
+	for {
+		row, readErr := reader.Read()
+		if errors.Is(readErr, io.EOF) {
+			break
 		}
+		if readErr != nil {
+			return nil, fmt.Errorf("failed to read CSV row: %w", readErr)
+		}
+		if len(row) < 4 {
+			continue
+		}
+		region := strings.TrimSpace(row[0])
+		info, ok := AWSRegionMapping[region]
+		if !ok {
+			continue
+		}
+		factor, parseErr := strconv.ParseFloat(strings.TrimSpace(row[3]), 64)
+		if parseErr != nil {
+			return nil, fmt.Errorf("region %s: invalid factor %q: %w", region, row[3], parseErr)
+		}
+		factors = append(factors, GridFactor{
+			Region:   region,
+			Factor:   factor,
+			Location: info.location,
+			Note:     strings.TrimSpace(row[2]),
+		})
 	}
 
 	return factors, nil
@@ -207,18 +237,18 @@ func fetchGridFactors() ([]GridFactor, error) {
 // This is used as a fallback if the CCF endpoint is unavailable.
 func getDefaultFactors() []GridFactor {
 	return []GridFactor{
-		{Region: "us-east-1", Factor: 0.000379, Location: "Virginia", Note: "SERC"},
-		{Region: "us-east-2", Factor: 0.000411, Location: "Ohio", Note: "RFC"},
-		{Region: "us-west-1", Factor: 0.000322, Location: "N. California", Note: "WECC"},
-		{Region: "us-west-2", Factor: 0.000322, Location: "Oregon", Note: "WECC"},
-		{Region: "ca-central-1", Factor: 0.00012, Location: "Canada", Note: ""},
-		{Region: "eu-west-1", Factor: 0.0002786, Location: "Ireland", Note: ""},
-		{Region: "eu-north-1", Factor: 0.0000088, Location: "Sweden", Note: "very low carbon"},
-		{Region: "ap-southeast-1", Factor: 0.000408, Location: "Singapore", Note: ""},
+		{Region: "us-east-1", Factor: 0.000415755, Location: "Virginia", Note: "SERC"},
+		{Region: "us-east-2", Factor: 0.000440187, Location: "Ohio", Note: "RFC"},
+		{Region: "us-west-1", Factor: 0.000350861, Location: "N. California", Note: "WECC"},
+		{Region: "us-west-2", Factor: 0.000350861, Location: "Oregon", Note: "WECC"},
+		{Region: "ca-central-1", Factor: 0.00013, Location: "Canada", Note: ""},
+		{Region: "eu-west-1", Factor: 0.000316, Location: "Ireland", Note: ""},
+		{Region: "eu-north-1", Factor: 0.000008, Location: "Sweden", Note: "very low carbon"},
+		{Region: "ap-southeast-1", Factor: 0.0004085, Location: "Singapore", Note: ""},
 		{Region: "ap-southeast-2", Factor: 0.00079, Location: "Sydney", Note: ""},
 		{Region: "ap-northeast-1", Factor: 0.000506, Location: "Tokyo", Note: ""},
 		{Region: "ap-south-1", Factor: 0.000708, Location: "Mumbai", Note: ""},
-		{Region: "sa-east-1", Factor: 0.0000617, Location: "São Paulo", Note: "very low carbon"},
+		{Region: "sa-east-1", Factor: 0.000074, Location: "São Paulo", Note: "very low carbon"},
 	}
 }
 
@@ -243,7 +273,7 @@ func validateFactors(factors []GridFactor) error {
 }
 
 // generateGridFactorsFile generates the grid_factors.go file content.
-func generateGridFactorsFile(factors []GridFactor) string {
+func generateGridFactorsFile(factors []GridFactor) (string, error) {
 	// Sort by region name for consistent output
 	sort.Slice(factors, func(i, j int) bool {
 		return factors[i].Region < factors[j].Region
@@ -256,12 +286,19 @@ func generateGridFactorsFile(factors []GridFactor) string {
 		if f.Note != "" {
 			comment += " (" + f.Note + ")"
 		}
-		fmt.Fprintf(&entries, "\t%-18q: %.8f, // %s\n",
-			f.Region, f.Factor, comment)
+		fmt.Fprintf(&entries, "\t%q: %s, // %s\n",
+			f.Region, strconv.FormatFloat(f.Factor, 'f', -1, 64), comment)
 	}
 
 	// Get current date for vintage
 	vintage := time.Now().Format("2006")
 
-	return fmt.Sprintf(fileTemplate, vintage, entries.String(), defaultFactor)
+	content := fmt.Sprintf(fileTemplate, vintage, entries.String(),
+		strconv.FormatFloat(defaultFactor, 'f', -1, 64))
+
+	formatted, err := format.Source([]byte(content))
+	if err != nil {
+		return "", fmt.Errorf("failed to format generated source: %w", err)
+	}
+	return string(formatted), nil
 }
