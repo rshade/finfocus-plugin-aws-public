@@ -185,11 +185,16 @@ memory MB. DynamoDB fills `billingMode`. ELB fills `loadBalancerType`
 `aws-native:` type tokens resolve in `internal/plugin/aws_native.go`.
 `classicAWSType` rewrites `aws-native:<mod>:<Res>` to
 `aws:<mod>/<lowerFirst(Res)>:<Res>`, and `normalizeResourceType` classifies
-that with the strict classic path, which claims only the types in
-`classicPricedPaths`. So a native token whose rewrite is not priced is refused
-without an entry. `awsNativeOverrides` is checked first. A classic entry renames
-a token to its real twin (`cloudwatch:Alarm`, `logs:LogGroup`, `rds:DbInstance`,
-`ec2:Volume`, which must reach `ebs/volume` so `EstimateCost` uses the EBS path).
+that with the strict classic path. Some types are claimed before the per-service
+table: Elastic IPs, every `aws:iam/` type and the `ZeroCostPulumiPatterns`
+networking types (the last two at zero cost), EKS Fargate pods, ECS services,
+and the EKS cluster and node group, S3 bucket, and EFS file system paths. So
+`aws-native:iam:Role` is supported at $0 with no override. Everything else must
+be in `classicPricedPaths`, so a native token whose rewrite is not priced is
+refused without an entry. `awsNativeOverrides` is checked first. A classic
+entry renames a token to its real twin (`cloudwatch:Alarm`, `logs:LogGroup`,
+`rds:DbInstance`, `ec2:Volume`, which must reach `ebs/volume` so `EstimateCost`
+uses the EBS path).
 A service entry prices a token with no twin. `awsNativeDeclines` holds the five
 tokens whose twin is priced by the right service but whose estimator reads
 classic input names the aws-native schema does not carry (`dynamodb:Table`,
@@ -198,9 +203,9 @@ Add a decline only with a test that proves the decision. Raw-type readers
 (`isCloudWatchAlarm`, `auroraResourceType`, `parsePulumiResourceType`,
 `setGrowthHint`, the reason in `Supports`) go through `classicAWSType`.
 To add a priced token, use a genuine descriptor in
-`testdata/aws_native_heuristic/` and a twin-parity test. Rewrite-correct tokens
-need no entry. Tokens that must stay refused go in
-`testdata/aws_native_heuristic/unsupported.txt`, which
+`internal/plugin/testdata/aws_native_heuristic/` and a twin-parity test.
+Rewrite-correct tokens need no entry. Tokens that must stay refused go in
+`internal/plugin/testdata/aws_native_heuristic/unsupported.txt`, which
 `TestAWSNativeTokens_EveryRPCRefusesUnsupported` checks.
 `aws-native:lambda:WebFunction` is usage-based: supported, $0, and SKU-optional,
 and it never takes a Lambda function rate.

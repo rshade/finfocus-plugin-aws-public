@@ -30,6 +30,9 @@ func loadDescriptorFixture(t *testing.T, path string) map[string]*pbc.ResourceDe
 	return out
 }
 
+// TestClassicAWSType checks the token rewrite: an aws-native token becomes its
+// aws form, or its listed classic twin, while service overrides, declined
+// tokens, classic tokens, and malformed tokens are returned unchanged.
 func TestClassicAWSType(t *testing.T) {
 	tests := []struct {
 		name  string

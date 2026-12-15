@@ -26,6 +26,9 @@ func blockDeviceInstanceCost() float64 {
 	return t3Micro*carbon.HoursPerMonth + 100*gp3 + 50*gp2 + defaultRootVolumeSizeGB*gp2
 }
 
+// TestAWSNativeInstance_PricesEveryEBSMapping checks that a genuine native
+// instance is priced with every mapping that has an ebs block, and with none of
+// its instance store or noDevice entries, and that defaulted inputs are recorded.
 func TestAWSNativeInstance_PricesEveryEBSMapping(t *testing.T) {
 	descriptors := loadDescriptorFixture(t, awsNativeHeuristicDescriptorsFile)
 	plugin := newAWSNativeHeuristicPlugin()
@@ -81,6 +84,8 @@ func TestAWSNativeInstance_BlockDevicesFromTags(t *testing.T) {
 	assert.InDelta(t, blockDeviceInstanceCost(), cost.GetCostPerMonth(), 1e-9)
 }
 
+// TestAWSNativeInstance_EstimateCostPricesEveryEBSMapping checks that
+// EstimateCost prices the same EBS mappings as GetProjectedCost.
 func TestAWSNativeInstance_EstimateCostPricesEveryEBSMapping(t *testing.T) {
 	descriptors := loadDescriptorFixture(t, awsNativeHeuristicDescriptorsFile)
 	plugin := newAWSNativeHeuristicPlugin()
