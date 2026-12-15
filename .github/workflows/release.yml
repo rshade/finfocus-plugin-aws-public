@@ -3,6 +3,7 @@ name: GoReleaser
 # GoReleaser should run when release-please creates a new release.
 # Note: release-please creates tags via GitHub API, not git push,
 # so we trigger on the release event instead of push to tags.
+# docker-publish.yml triggers on this workflow's name, so keep it.
 on:
   release:
     types: [created]
@@ -12,95 +13,258 @@ on:
         description: 'Tag to release (e.g., v0.1.0)'
         required: true
         type: string
+      dry_run:
+        description: 'Build and check everything, but do not upload to the release'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
-  contents: write # Needed for GoReleaser to upload artifacts to the release
+  contents: read
 
+# A second run for the same tag waits instead of cancelling one that may be
+# uploading.
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.tag || github.event.release.tag_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+
+# Every job checks out the tag, so the region list and the build scripts
+# are the ones of the release being built. Only publish can write to the
+# release; the build jobs get no token.
 jobs:
-  goreleaser:
+  plan:
+    name: Plan regions
     runs-on: ubuntu-latest
+    outputs:
+      regions: ${{ steps.regions.outputs.regions }}
+
     steps:
-      # 1. Checkout the code at the tag
+      - name: Check tag
+        run: |
+          if [ -z "$RELEASE_TAG" ]; then
+            echo "::error::No release tag: set the tag input or run from a release event"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-          ref: ${{ inputs.tag || github.event.release.tag_name }}
+          ref: ${{ env.RELEASE_TAG }}
 
-      # 2. Setup Go
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           check-latest: true
-          cache: false # Disable cache - we clean between regions to save disk
+          cache: false
 
-      # 3. Install GoReleaser
+      # shell: bash adds pipefail, so a failed go run fails this step.
+      - name: Read regions.yaml
+        id: regions
+        working-directory: tools/parse-regions
+        shell: bash
+        run: |
+          regions="$(go run . -config ../../internal/pricing/regions.yaml -format json | jq -c .)"
+          if ! jq -e 'type == "array" and length > 0' <<<"$regions" >/dev/null; then
+            echo "::error::regions.yaml must list at least one region, got: $regions"
+            exit 1
+          fi
+          echo "Releasing $RELEASE_TAG for $(jq length <<<"$regions") regions: $(jq -r 'map(.name) | join(" ")' <<<"$regions")"
+          echo "regions=$regions" >> "$GITHUB_OUTPUT"
+
+  # One runner per region, so the regions build in parallel and each has a
+  # runner's full disk.
+  region:
+    name: Region (${{ matrix.region.name }})
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      # The issue asked for fail-fast: true. It would cancel the healthy
+      # regions when one fails, so "Re-run failed jobs" would rebuild them
+      # all. With false, a rerun rebuilds only the region that failed.
+      fail-fast: false
+      matrix:
+        region: ${{ fromJSON(needs.plan.outputs.regions) }}
+
+    steps:
+      # GoReleaser names the archives from the tag, so it needs the history.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ env.RELEASE_TAG }}
+
+      # Each region compiles its own large pricing package, so a build cache
+      # would not be reused.
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: false
+
       - name: Install GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:
-          version: latest
+          version: '~> v2'
           install-only: true
 
-      # 4. Generate region configs
-      - name: Generate region configs
-        run: |
-          echo "Generating embed files and GoReleaser config from regions.yaml..."
-          make generate-embeds
-          make generate-goreleaser
-          make generate-carbon-data
+      - name: Generate carbon data
+        run: make generate-carbon-data
 
-      # 5. Build all regions sequentially (one at a time to save disk)
-      - name: Build all regions
-        run: |
-          # Build one region at a time: generate pricing → build → clean cache
-          # This keeps disk usage constant (~200MB) regardless of region count
-          REGIONS=$(sed -n 's/^ *name: //p' internal/pricing/regions.yaml | tr '\n' ' ' | xargs)
+      # Generates the embeds and this region's pricing, then builds and
+      # archives all six targets into dist/. It does not publish.
+      - name: Build ${{ matrix.region.name }}
+        env:
+          REGION: ${{ matrix.region.name }}
+        run: bash ./scripts/release-region.sh "$REGION"
 
-          for region in $REGIONS; do
-            echo ""
-            echo "=============================================="
-            echo "Building region: $region"
-            echo "=============================================="
-            df -h / | tail -1
-
-            bash ./scripts/release-region.sh "$region"
-
-            echo "Disk after $region:"
-            df -h / | tail -1
-          done
-
-      # 5.5. Build router binary (no pricing data, no build tags)
-      - name: Build router binary
-        run: |
-          echo "Building router binary..."
-          bash ./scripts/release-router.sh
-          echo "Router archives:"
-          found=false
-          for f in dist/finfocus-plugin-aws-public_*; do
-            [ -e "$f" ] || continue
-            case "$(basename "$f")" in *-[a-z]*) continue;; esac
-            ls -lh "$f"
-            found=true
-          done
-          [ "$found" = true ] || echo "No router archives found"
-
-      # 6. Verify all binaries have real pricing embedded
       - name: Verify binaries have embedded pricing
         run: bash ./scripts/verify-release-binaries.sh dist/
 
-      # 7. Generate checksums for all archives
+      # The archives are already compressed. overwrite lets a rerun of this
+      # job replace the artifact from the failed attempt.
+      - name: Upload archives
+        uses: actions/upload-artifact@v7
+        with:
+          name: region-${{ matrix.region.name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true
+
+  # The router has no pricing data and no build tags.
+  router:
+    name: Router
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: false
+
+      - name: Install GoReleaser
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          version: '~> v2'
+          install-only: true
+
+      - name: Generate carbon data
+        run: make generate-carbon-data
+
+      - name: Build router
+        run: bash ./scripts/release-router.sh
+
+      - name: Upload archives
+        uses: actions/upload-artifact@v7
+        with:
+          name: router
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true
+
+  # Runs only when every region job and the router succeeded, so a release
+  # gets all of its assets or none. "Re-run failed jobs" reruns this job
+  # too, and it downloads the artifacts of the earlier attempt.
+  publish:
+    name: Publish
+    needs: [plan, region, router]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      # The patterns leave out release-dry-run, so a rerun of this job does
+      # not pull in its own earlier output.
+      - name: Download region archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: region-*
+          merge-multiple: true
+          path: dist
+
+      - name: Download router archives
+        uses: actions/download-artifact@v8
+        with:
+          name: router
+          path: dist
+
+      - name: Check archive count
+        env:
+          REGIONS: ${{ needs.plan.outputs.regions }}
+        run: |
+          shopt -s nullglob
+          archives=(dist/*.tar.gz dist/*.zip)
+          region_count="$(jq length <<<"$REGIONS")"
+          expected=$((region_count * 6 + 6))
+          echo "Found ${#archives[@]} archives; expected $expected ($region_count regions x 6 + 6 router)"
+          if [ "${#archives[@]}" -ne "$expected" ]; then
+            ls -l dist
+            echo "::error::Expected $expected archives, found ${#archives[@]}"
+            exit 1
+          fi
+
+      # Run inside dist/ so the entries carry no ./ prefix, which the
+      # router's checksum verification relies on (#351).
       - name: Generate checksums
         run: |
           cd dist
-          sha256sum *.tar.gz *.zip > checksums.txt
+          sha256sum -- *.tar.gz *.zip > checksums.txt
           cat checksums.txt
+          archives="$(find . -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)"
+          if [ "$(wc -l < checksums.txt)" -ne "$archives" ]; then
+            echo "::error::checksums.txt does not list every archive"
+            exit 1
+          fi
+          if grep -q '\./' checksums.txt; then
+            echo "::error::checksums.txt entries must not carry a ./ prefix"
+            exit 1
+          fi
 
-      # 8. Upload release assets
+      # On a release event inputs.dry_run is null, so this upload runs.
       - name: Upload release assets
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.dry_run }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ inputs.tag || github.event.release.tag_name }}"
-          echo "Uploading assets to release $TAG..."
-          gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/checksums.txt --clobber
+          echo "Uploading assets to release $RELEASE_TAG..."
+          gh release upload "$RELEASE_TAG" dist/*.tar.gz dist/*.zip dist/checksums.txt \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: List dry-run assets
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          (cd dist && ls -1 -- *.tar.gz *.zip checksums.txt) | sort > "$RUNNER_TEMP/assets.txt"
+          cp dist/checksums.txt "$RUNNER_TEMP/checksums.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/assets.txt") assets would be uploaded to $RELEASE_TAG"
+
+      - name: Upload dry-run result
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-dry-run
+          path: |
+            ${{ runner.temp }}/assets.txt
+            ${{ runner.temp }}/checksums.txt
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true
