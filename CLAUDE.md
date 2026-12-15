@@ -940,8 +940,6 @@ descriptor tags only.
   (`Fargate-vCPU-Hours:perCPU`, `Fargate-GB-Hours`, the `Fargate-ARM-*` pair,
   `Fargate-Windows-vCPU-Hours:perCPU`, `Fargate-Windows-GB-Hours`,
   `Fargate-Windows-OS-Hours:perCPU`, `Fargate-EphemeralStorage-GB-Hours`).
-- The gov-region embed files (`embed_govw1.go`, `embed_gove1.go`) are not
-  generated from the template; add new `raw*JSON` vars to them by hand.
 
 ### ECS Fargate Services
 

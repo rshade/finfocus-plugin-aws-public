@@ -29,3 +29,9 @@ regions:
   - id: usw1
     name: us-west-1
     tag: region_usw1
+  - id: govw1
+    name: us-gov-west-1
+    tag: region_govw1
+  - id: gove1
+    name: us-gov-east-1
+    tag: region_gove1

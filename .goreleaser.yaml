@@ -174,6 +174,40 @@ builds:
     ldflags:
       - -s -w -X main.version={{ .Version }}
 
+  - id: us-gov-west-1
+    main: ./cmd/finfocus-plugin-aws-public
+    binary: finfocus-plugin-aws-public-us-gov-west-1
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    tags:
+      - region_govw1
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+  - id: us-gov-east-1
+    main: ./cmd/finfocus-plugin-aws-public
+    binary: finfocus-plugin-aws-public-us-gov-east-1
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    tags:
+      - region_gove1
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
   - id: router
     main: ./cmd/finfocus-plugin-aws-public-router
     binary: finfocus-plugin-aws-public
@@ -202,6 +236,8 @@ archives:
       - ca-central-1
       - sa-east-1
       - us-west-1
+      - us-gov-west-1
+      - us-gov-east-1
     formats:
       - tar.gz
     name_template: >-
