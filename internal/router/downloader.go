@@ -34,7 +34,20 @@ const (
 
 	// downloadTimeout is the HTTP client timeout for downloading release artifacts.
 	downloadTimeout = 5 * time.Minute
+
+	// renameAttempts is how many times installAtomic tries the rename. On Windows,
+	// replacing a file that antivirus or the indexer holds open fails briefly with
+	// a sharing violation or access denied.
+	renameAttempts = 5
+
+	// renameFirstRetryDelay is the wait before the second rename attempt. It
+	// doubles for each later attempt, so all retries wait 150 ms in total.
+	renameFirstRetryDelay = 10 * time.Millisecond
 )
+
+// errKeptExistingBinary marks an installAtomic result where the rename failed but
+// a complete binary was already installed at the destination and is kept.
+var errKeptExistingBinary = errors.New("kept the existing binary")
 
 // Downloader handles binary download, SHA256 verification, and extraction.
 type Downloader struct {
@@ -42,6 +55,8 @@ type Downloader struct {
 	baseURL    string
 	targetDir  string
 	checksums  map[string]string
+	goos       string
+	rename     func(oldpath, newpath string) error
 	httpClient *http.Client
 	mu         sync.Mutex
 	logger     zerolog.Logger
@@ -53,6 +68,8 @@ func NewDownloader(version, targetDir string, logger zerolog.Logger) *Downloader
 		version:   version,
 		baseURL:   defaultBaseURL,
 		targetDir: targetDir,
+		goos:      runtime.GOOS,
+		rename:    os.Rename,
 		httpClient: &http.Client{
 			Timeout: downloadTimeout,
 		},
@@ -62,6 +79,11 @@ func NewDownloader(version, targetDir string, logger zerolog.Logger) *Downloader
 
 // Download downloads, verifies, and extracts a region binary.
 // It returns the absolute path to the extracted binary.
+//
+// The archive is downloaded to a private temp file in the target directory, and
+// the binary is extracted to another and renamed into place, so several router
+// processes that share one directory never write to the same file. d.mu only
+// serializes downloads within one process.
 func (d *Downloader) Download(ctx context.Context, region string) (string, error) {
 	if err := validateRegion(region); err != nil {
 		return "", err
@@ -90,10 +112,11 @@ func (d *Downloader) Download(ctx context.Context, region string) (string, error
 		Str("region", region).
 		Msg("downloading region binary")
 
-	tarballPath := filepath.Join(d.targetDir, archiveName)
-	if err := d.downloadFile(ctx, tarballURL, tarballPath); err != nil {
+	archivePath, err := d.downloadFile(ctx, tarballURL, archiveName)
+	if err != nil {
 		return "", fmt.Errorf("download failed: %w", err)
 	}
+	defer func() { _ = os.Remove(archivePath) }()
 
 	// Verify SHA256 — a confirmed mismatch is always fatal, but a missing
 	// entry only warns.  This matches finfocus-core's lenient policy and
@@ -104,27 +127,15 @@ func (d *Downloader) Download(ctx context.Context, region string) (string, error
 		d.logger.Warn().
 			Str("file", archiveName).
 			Msg("no checksum entry found, skipping verification")
-	} else if err := d.verify(tarballPath, expectedHash); err != nil {
-		_ = os.Remove(tarballPath)
-		return "", err
+	} else if verifyErr := d.verify(archivePath, expectedHash); verifyErr != nil {
+		return "", verifyErr
 	} else {
 		d.logger.Debug().Str("file", archiveName).Msg("SHA256 verification passed")
 	}
 
-	// Extract binary from tarball
-	binaryPath, err := d.extractBinary(tarballPath, region)
+	binaryPath, err := d.extractBinary(archivePath, archiveName, region)
 	if err != nil {
-		_ = os.Remove(tarballPath)
 		return "", fmt.Errorf("extraction failed: %w", err)
-	}
-
-	// Clean up tarball
-	_ = os.Remove(tarballPath)
-
-	// Set executable permission
-	//nolint:gosec // G302: Binary must be executable
-	if chmodErr := os.Chmod(binaryPath, 0755); chmodErr != nil {
-		return "", fmt.Errorf("failed to set executable permission: %w", chmodErr)
 	}
 
 	d.logger.Info().
@@ -136,7 +147,7 @@ func (d *Downloader) Download(ctx context.Context, region string) (string, error
 }
 
 func (d *Downloader) archiveName(region string) string {
-	goos := runtime.GOOS
+	goos := d.goos
 	goarch := runtime.GOARCH
 	extension := ".tar.gz"
 	if goos == "windows" {
@@ -232,57 +243,65 @@ func (d *Downloader) verify(filePath, expectedHash string) error {
 	return nil
 }
 
-// downloadFile downloads a URL to a local file path.
-func (d *Downloader) downloadFile(ctx context.Context, url, destPath string) error {
+// downloadFile downloads a URL to a new temp file in the target directory and
+// returns the temp file's path. The name starts with a dot and ends in .tmp, so
+// Discover never mistakes it for a binary. The caller removes the file.
+func (d *Downloader) downloadFile(ctx context.Context, url, archiveName string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return "", fmt.Errorf("failed to create request: %w", err)
 	}
 
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download returned status %d", resp.StatusCode)
+		return "", fmt.Errorf("download returned status %d", resp.StatusCode)
 	}
-
-	out, createErr := os.Create(destPath)
-	if createErr != nil {
-		return fmt.Errorf("failed to create file: %w", createErr)
-	}
-	defer out.Close()
-
 	if resp.ContentLength > maxBinarySize {
-		_ = out.Close()
-		_ = os.Remove(destPath)
-		return fmt.Errorf("download too large: %d bytes", resp.ContentLength)
+		return "", fmt.Errorf("download too large: %d bytes", resp.ContentLength)
 	}
 
-	limited := io.LimitReader(resp.Body, maxBinarySize+1)
-	written, copyErr := io.Copy(out, limited)
-	if copyErr != nil {
-		_ = out.Close()
-		_ = os.Remove(destPath)
-		return fmt.Errorf("failed to write file: %w", copyErr)
+	out, createErr := os.CreateTemp(d.targetDir, tempPattern(archiveName))
+	if createErr != nil {
+		return "", fmt.Errorf("failed to create file: %w", createErr)
 	}
-	if written > maxBinarySize {
-		_ = out.Close()
-		_ = os.Remove(destPath)
-		return errors.New("download exceeded maximum allowed size")
+	tmpPath := out.Name()
+
+	written, copyErr := io.Copy(out, io.LimitReader(resp.Body, maxBinarySize+1))
+	closeErr := out.Close()
+	switch {
+	case copyErr != nil:
+		err = fmt.Errorf("failed to write file: %w", copyErr)
+	case written > maxBinarySize:
+		err = errors.New("download exceeded maximum allowed size")
+	case closeErr != nil:
+		err = fmt.Errorf("failed to close file: %w", closeErr)
+	}
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return "", err
 	}
 
-	return nil
+	return tmpPath, nil
 }
 
-// extractBinary extracts the region binary from a release archive.
-func (d *Downloader) extractBinary(tarballPath, region string) (string, error) {
-	if strings.HasSuffix(strings.ToLower(tarballPath), ".zip") {
-		return d.extractBinaryFromZip(tarballPath, region)
+// tempPattern returns the os.CreateTemp pattern for a file that will become, or
+// was downloaded as, name.
+func tempPattern(name string) string {
+	return "." + name + ".*.tmp"
+}
+
+// extractBinary extracts the region binary from a release archive. The format
+// comes from archiveName, because archivePath is a temp name with no extension.
+func (d *Downloader) extractBinary(archivePath, archiveName, region string) (string, error) {
+	if strings.HasSuffix(strings.ToLower(archiveName), ".zip") {
+		return d.extractBinaryFromZip(archivePath, region)
 	}
-	return d.extractBinaryFromTarGz(tarballPath, region)
+	return d.extractBinaryFromTarGz(archivePath, region)
 }
 
 // extractBinaryFromTarGz extracts the region binary from a tar.gz archive.
@@ -316,7 +335,7 @@ func (d *Downloader) extractBinaryFromTarGz(tarballPath, region string) (string,
 			continue
 		}
 
-		return d.extractTarEntry(tr, baseName, header.Size)
+		return d.extractTarEntry(tr, region, baseName, header.Size)
 	}
 
 	return "", fmt.Errorf("binary %s not found in archive", expectedBinaryName)
@@ -348,7 +367,7 @@ func (d *Downloader) extractBinaryFromZip(archivePath, region string) (string, e
 		// Safe: UncompressedSize64 is bounded by maxBinarySize (500MB) above,
 		// which fits in int64.
 		entrySize := int64(file.UncompressedSize64)
-		destPath, extractErr := d.extractTarEntry(rc, baseName, entrySize)
+		destPath, extractErr := d.extractTarEntry(rc, region, baseName, entrySize)
 		closeErr := rc.Close()
 		if extractErr != nil {
 			return "", extractErr
@@ -362,40 +381,96 @@ func (d *Downloader) extractBinaryFromZip(archivePath, region string) (string, e
 	return "", fmt.Errorf("binary %s not found in archive", expectedBinaryName)
 }
 
-// extractTarEntry writes a single tar entry to the target directory with size limits.
-func (d *Downloader) extractTarEntry(r io.Reader, baseName string, size int64) (string, error) {
+// extractTarEntry writes a single archive entry to a temp file with size limits,
+// then installs it in the target directory with installAtomic. When installAtomic
+// keeps an existing binary, the failed rename is logged and the binary is used.
+func (d *Downloader) extractTarEntry(r io.Reader, region, baseName string, size int64) (string, error) {
 	if size > maxBinarySize {
 		return "", fmt.Errorf("binary %s is too large: %d bytes", baseName, size)
 	}
 
-	destPath := filepath.Join(d.targetDir, baseName)
-	out, createErr := os.Create(destPath)
+	out, createErr := os.CreateTemp(d.targetDir, tempPattern(baseName))
 	if createErr != nil {
 		return "", fmt.Errorf("failed to create binary: %w", createErr)
 	}
+	tmpPath := out.Name()
 
 	// Copy exactly the expected entry size and fail if the archive stream is truncated.
-	limitedReader := io.LimitReader(r, size)
-	written, copyErr := io.Copy(out, limitedReader)
-	if copyErr != nil {
-		_ = out.Close()
-		_ = os.Remove(destPath)
-		return "", fmt.Errorf("failed to extract binary: %w", copyErr)
-	}
-	if written != size {
-		_ = out.Close()
-		_ = os.Remove(destPath)
-		return "", fmt.Errorf(
+	written, copyErr := io.Copy(out, io.LimitReader(r, size))
+	closeErr := out.Close()
+	var err error
+	switch {
+	case copyErr != nil:
+		err = fmt.Errorf("failed to extract binary: %w", copyErr)
+	case written != size:
+		err = fmt.Errorf(
 			"binary %s truncated during extraction: expected %d bytes, got %d",
 			baseName, size, written,
 		)
+	case closeErr != nil:
+		err = fmt.Errorf("failed to close extracted binary: %w", closeErr)
 	}
-	if closeErr := out.Close(); closeErr != nil {
-		_ = os.Remove(destPath)
-		return "", fmt.Errorf("failed to close extracted binary: %w", closeErr)
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		return "", err
 	}
 
-	return destPath, nil
+	destPath, err := installAtomic(tmpPath, filepath.Join(d.targetDir, baseName), d.rename)
+	if errors.Is(err, errKeptExistingBinary) {
+		d.logger.Warn().
+			Err(err).
+			Str("region", region).
+			Str("path", destPath).
+			Msg("could not replace region binary, using the installed one")
+		return destPath, nil
+	}
+	return destPath, err
+}
+
+// installAtomic makes the closed temp file tmpPath executable and renames it to
+// destPath, so readers see either the old binary or the complete new one.
+//
+// The rename is tried up to renameAttempts times with a short doubling delay,
+// because on Windows a file briefly held open by antivirus cannot be replaced.
+// If the rename still fails while destPath is already a non-empty regular file,
+// the existing binary is kept: installAtomic returns destPath with an error that
+// wraps errKeptExistingBinary and the rename error, so the caller can log it and
+// go on. On Windows a running binary cannot be replaced, and another router
+// process may have installed the same binary first. In every other failure it
+// returns an empty path and the rename error. tmpPath is always gone when
+// installAtomic returns.
+func installAtomic(tmpPath, destPath string, rename func(string, string) error) (string, error) {
+	//nolint:gosec // G302: Binary must be executable
+	if err := os.Chmod(tmpPath, 0o755); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("failed to set executable permission: %w", err)
+	}
+
+	renameErr := renameWithRetry(tmpPath, destPath, rename)
+	if renameErr == nil {
+		return destPath, nil
+	}
+	_ = os.Remove(tmpPath)
+
+	if info, err := os.Lstat(destPath); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+		return destPath, fmt.Errorf("%w: %w", errKeptExistingBinary, renameErr)
+	}
+	return "", fmt.Errorf("failed to install binary: %w", renameErr)
+}
+
+// renameWithRetry calls rename up to renameAttempts times, waiting
+// renameFirstRetryDelay before the first retry and doubling the wait after
+// each one. It returns the last error.
+func renameWithRetry(oldPath, newPath string, rename func(string, string) error) error {
+	delay := renameFirstRetryDelay
+	var err error
+	for attempt := 1; ; attempt++ {
+		if err = rename(oldPath, newPath); err == nil || attempt == renameAttempts {
+			return err
+		}
+		time.Sleep(delay)
+		delay *= 2
+	}
 }
 
 // titleCase returns the string with the first letter capitalized (for OS naming in GitHub releases).
