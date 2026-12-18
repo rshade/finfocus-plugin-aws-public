@@ -12,6 +12,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
+	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 
 	"github.com/rshade/finfocus-plugin-aws-public/internal/plugin"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginid"
@@ -92,6 +93,11 @@ func run() error {
 	// Create plugin instance with logger
 	awsPlugin := plugin.NewAWSPublicPlugin(region, version, pricingClient, logger)
 
+	served, err := withSupportPolicy(awsPlugin, logger)
+	if err != nil {
+		return err
+	}
+
 	// Setup context for graceful shutdown
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -116,7 +122,7 @@ func run() error {
 
 	// Serve using pluginsdk
 	config := pluginsdk.ServeConfig{
-		Plugin: awsPlugin,
+		Plugin: served,
 		Port:   port, // Use determined port (0 for ephemeral)
 		// PluginInfo enables GetPluginInfo RPC for version negotiation with Core
 		PluginInfo: &pluginsdk.PluginInfo{
@@ -178,4 +184,26 @@ func parseDeprecatedPort(logger zerolog.Logger) int {
 	}
 
 	return 0
+}
+
+// withSupportPolicy reads FINFOCUS_PLUGIN_AWS_PUBLIC_SUPPORT_POLICY and returns
+// the value to serve. With the rule off it is awsPlugin itself, because the SDK
+// registers PolicySourceService for any served value that implements
+// EvaluatePolicies. With advisory or mandatory it is the wrapper that serves
+// and advertises the rule. An invalid value is logged and returned, so startup
+// fails instead of a typo silently turning the rule off.
+func withSupportPolicy(awsPlugin *plugin.AWSPublicPlugin, logger zerolog.Logger) (pluginsdk.Plugin, error) {
+	severity, err := pluginsettings.ParseSupportPolicy(os.Getenv(pluginsettings.SupportPolicyEnv))
+	if err != nil {
+		logger.Error().Err(err).Str("variable", pluginsettings.SupportPolicyEnv).Msg("invalid support policy setting")
+		return nil, err
+	}
+	if severity == pbc.PolicySeverity_POLICY_SEVERITY_UNSPECIFIED {
+		return awsPlugin, nil
+	}
+	logger.Info().
+		Str("rule_id", plugin.SupportPolicyRuleID).
+		Str("severity", severity.String()).
+		Msg("support policy rule enabled")
+	return plugin.NewSupportPolicySource(awsPlugin, severity), nil
 }

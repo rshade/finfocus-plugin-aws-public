@@ -7,7 +7,9 @@
 package pluginsettings
 
 import (
+	"fmt"
 	"strconv"
+	"strings"
 
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 )
@@ -20,6 +22,37 @@ const SupportUpgradeHorizonEnv = "FINFOCUS_SUPPORT_UPGRADE_HORIZON_DAYS"
 
 // DefaultSupportUpgradeHorizonDays is the default lookahead for standard support deadlines.
 const DefaultSupportUpgradeHorizonDays = 90
+
+// SupportPolicyEnv turns on the extended-support policy rule and sets the
+// severity of a failure. It is off by default.
+const SupportPolicyEnv = "FINFOCUS_PLUGIN_AWS_PUBLIC_SUPPORT_POLICY"
+
+// Support policy values, in the order the setting advertises them.
+const (
+	SupportPolicyOff       = "off"
+	SupportPolicyAdvisory  = "advisory"
+	SupportPolicyMandatory = "mandatory"
+)
+
+// ParseSupportPolicy reads a SupportPolicyEnv value, trimmed and in any case.
+// An empty value and "off" return POLICY_SEVERITY_UNSPECIFIED, which means the
+// policy source is not served. Any other unknown value is an error naming the
+// variable and the valid values, so a misspelled value never silently turns
+// the rule off.
+func ParseSupportPolicy(raw string) (pbc.PolicySeverity, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", SupportPolicyOff:
+		return pbc.PolicySeverity_POLICY_SEVERITY_UNSPECIFIED, nil
+	case SupportPolicyAdvisory:
+		return pbc.PolicySeverity_POLICY_SEVERITY_ADVISORY, nil
+	case SupportPolicyMandatory:
+		return pbc.PolicySeverity_POLICY_SEVERITY_MANDATORY, nil
+	default:
+		return pbc.PolicySeverity_POLICY_SEVERITY_UNSPECIFIED, fmt.Errorf(
+			"%s=%q is not valid; use one of: %s, %s, %s",
+			SupportPolicyEnv, raw, SupportPolicyOff, SupportPolicyAdvisory, SupportPolicyMandatory)
+	}
+}
 
 // Region returns the settings read by a region-specific plugin binary.
 // Every call returns fresh messages, so callers may keep or modify the result.
@@ -67,6 +100,7 @@ func Router() []*pbc.PluginSetting {
 
 // shared returns settings available through either binary. The router passes
 // the support upgrade horizon to its region children in their environment.
+// Both binaries evaluate the support policy rule in their own process.
 func shared() []*pbc.PluginSetting {
 	return []*pbc.PluginSetting{
 		{
@@ -116,7 +150,15 @@ func shared() []*pbc.PluginSetting {
 			Type:         pbc.PluginSettingType_PLUGIN_SETTING_TYPE_INT,
 			DefaultValue: strconv.Itoa(DefaultSupportUpgradeHorizonDays),
 			Env:          SupportUpgradeHorizonEnv,
-			Description:  "Lookahead in days for support upgrade recommendations. Zero limits advice to resources already in extended support.",
+			Description:  "Lookahead in days for support upgrade recommendations and the extended-support policy rule. Zero limits both to resources already in extended support.",
+		},
+		{
+			Key:          "support_policy",
+			Type:         pbc.PluginSettingType_PLUGIN_SETTING_TYPE_ENUM,
+			DefaultValue: SupportPolicyOff,
+			Env:          SupportPolicyEnv,
+			EnumValues:   []string{SupportPolicyOff, SupportPolicyAdvisory, SupportPolicyMandatory},
+			Description:  "Serve the aws-extended-support policy rule with this failure severity. Off serves no policy source.",
 		},
 	}
 }

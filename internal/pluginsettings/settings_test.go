@@ -49,6 +49,7 @@ func TestSettingsEnvNames(t *testing.T) {
 		"cors_allow_credentials":       "FINFOCUS_CORS_ALLOW_CREDENTIALS",
 		"cors_max_age":                 "FINFOCUS_CORS_MAX_AGE",
 		"health_endpoint":              "FINFOCUS_PLUGIN_HEALTH_ENDPOINT",
+		"support_policy":               "FINFOCUS_PLUGIN_AWS_PUBLIC_SUPPORT_POLICY",
 	}
 
 	region := envFor(pluginsettings.Region())
@@ -80,4 +81,62 @@ func TestSettingsAreIndependentCopies(t *testing.T) {
 	first := pluginsettings.Region()
 	first[0].Description = "mutated"
 	assert.NotEqual(t, "mutated", pluginsettings.Region()[0].GetDescription())
+}
+
+// TestParseSupportPolicy pins the values FINFOCUS_PLUGIN_AWS_PUBLIC_SUPPORT_POLICY
+// accepts. Unset and off disable the policy source; advisory and mandatory set
+// the severity of a failed rule. Any other value is an error that names the
+// variable and the valid values, so startup can fail with it.
+func TestParseSupportPolicy(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want pbc.PolicySeverity
+	}{
+		{"", pbc.PolicySeverity_POLICY_SEVERITY_UNSPECIFIED},
+		{"off", pbc.PolicySeverity_POLICY_SEVERITY_UNSPECIFIED},
+		{" OFF ", pbc.PolicySeverity_POLICY_SEVERITY_UNSPECIFIED},
+		{"advisory", pbc.PolicySeverity_POLICY_SEVERITY_ADVISORY},
+		{"Advisory", pbc.PolicySeverity_POLICY_SEVERITY_ADVISORY},
+		{"mandatory", pbc.PolicySeverity_POLICY_SEVERITY_MANDATORY},
+		{" MANDATORY\t", pbc.PolicySeverity_POLICY_SEVERITY_MANDATORY},
+	}
+	for _, tt := range tests {
+		t.Run(tt.raw, func(t *testing.T) {
+			got, err := pluginsettings.ParseSupportPolicy(tt.raw)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+
+	for _, raw := range []string{"on", "true", "warn", "advisory,mandatory"} {
+		t.Run("invalid "+raw, func(t *testing.T) {
+			got, err := pluginsettings.ParseSupportPolicy(raw)
+			require.Error(t, err)
+			assert.Equal(t, pbc.PolicySeverity_POLICY_SEVERITY_UNSPECIFIED, got)
+			assert.Contains(t, err.Error(), pluginsettings.SupportPolicyEnv)
+			assert.Contains(t, err.Error(), "off, advisory, mandatory")
+			assert.Contains(t, err.Error(), raw)
+		})
+	}
+}
+
+// TestSupportPolicySettingMatchesParser keeps the advertised enum values and
+// default equal to what ParseSupportPolicy accepts.
+func TestSupportPolicySettingMatchesParser(t *testing.T) {
+	for _, settings := range [][]*pbc.PluginSetting{pluginsettings.Region(), pluginsettings.Router()} {
+		var found *pbc.PluginSetting
+		for _, s := range settings {
+			if s.GetEnv() == pluginsettings.SupportPolicyEnv {
+				found = s
+			}
+		}
+		require.NotNil(t, found)
+		assert.Equal(t, pbc.PluginSettingType_PLUGIN_SETTING_TYPE_ENUM, found.GetType())
+		assert.Equal(t, "off", found.GetDefaultValue())
+		assert.Equal(t, []string{"off", "advisory", "mandatory"}, found.GetEnumValues())
+		for _, value := range found.GetEnumValues() {
+			_, err := pluginsettings.ParseSupportPolicy(value)
+			assert.NoError(t, err, value)
+		}
+	}
 }

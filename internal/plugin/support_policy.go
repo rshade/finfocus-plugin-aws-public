@@ -1,0 +1,254 @@
+package plugin
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
+	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
+)
+
+// SupportPolicyRuleID is the rule_id of the extended-support policy rule.
+const SupportPolicyRuleID = "aws-extended-support"
+
+// Compile-time check that the wrapper serves PolicySourceService.
+var _ pluginsdk.PolicySourceProvider = (*SupportPolicySource)(nil)
+
+// SupportPolicySource is the region plugin with the aws-extended-support rule
+// turned on. main serves it only when FINFOCUS_PLUGIN_AWS_PUBLIC_SUPPORT_POLICY
+// is advisory or mandatory. The SDK registers PolicySourceService for any
+// served value that has EvaluatePolicies, so the method lives here and not on
+// AWSPublicPlugin: with the setting off, nothing is registered or advertised.
+type SupportPolicySource struct {
+	*AWSPublicPlugin
+
+	severity pbc.PolicySeverity
+}
+
+// NewSupportPolicySource wraps p so that it serves the aws-extended-support
+// rule, failing resources with severity. The horizon is the plugin's
+// FINFOCUS_SUPPORT_UPGRADE_HORIZON_DAYS value, shared with recommendations.
+func NewSupportPolicySource(p *AWSPublicPlugin, severity pbc.PolicySeverity) *SupportPolicySource {
+	return &SupportPolicySource{AWSPublicPlugin: p, severity: severity}
+}
+
+// EvaluatePolicies implements pluginsdk.PolicySourceProvider with
+// EvaluateSupportPolicies at the current time.
+func (s *SupportPolicySource) EvaluatePolicies(
+	ctx context.Context, req *pbc.EvaluatePoliciesRequest,
+) (*pbc.EvaluatePoliciesResponse, error) {
+	s.traceLogger(s.getTraceID(ctx), "EvaluatePolicies").Debug().
+		Int("resource_count", len(req.GetResources())).
+		Msg("evaluating support policy")
+	return EvaluateSupportPolicies(req, time.Now(), s.supportUpgradeHorizonDays, s.severity)
+}
+
+// GetPluginInfo returns the plugin's info with PLUGIN_CAPABILITY_POLICY_SOURCE
+// added to its explicit capability list.
+func (s *SupportPolicySource) GetPluginInfo(
+	ctx context.Context, req *pbc.GetPluginInfoRequest,
+) (*pbc.GetPluginInfoResponse, error) {
+	info, err := s.AWSPublicPlugin.GetPluginInfo(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	info.Capabilities = append(info.Capabilities, pbc.PluginCapability_PLUGIN_CAPABILITY_POLICY_SOURCE)
+	return info, nil
+}
+
+const (
+	elastiCacheEngineMemcached = "memcached"
+	elastiCacheEngineValkey    = "valkey"
+)
+
+// EvaluateSupportPolicies answers PolicySourceService/EvaluatePolicies with the
+// aws-extended-support rule for each resource, in request order. It takes no
+// prices and no region, so the region binaries and the router call it in
+// process with the same result.
+//
+// For an RDS MySQL or PostgreSQL instance, an Aurora MySQL or PostgreSQL
+// cluster or cluster instance, an ElastiCache Redis OSS cluster, or an EKS
+// cluster, the rule fails with severity when the version is in extended
+// support, past end of life, or leaves standard support on or before at plus
+// horizonDays, and passes otherwise. Every other resource type, provider, or
+// engine without AWS extended support is NOT_APPLICABLE. A covered resource
+// whose engine or version is missing, unknown, unparseable, or not in the
+// embedded support calendar gets an unset result, never PASS.
+//
+// The request is checked with pluginsdk.ValidateEvaluatePoliciesRequest, so an
+// empty or oversize batch, or a resource without a provider or type, is an
+// InvalidArgument error.
+func EvaluateSupportPolicies(
+	req *pbc.EvaluatePoliciesRequest, at time.Time, horizonDays int, severity pbc.PolicySeverity,
+) (*pbc.EvaluatePoliciesResponse, error) {
+	if err := pluginsdk.ValidateEvaluatePoliciesRequest(req); err != nil {
+		return nil, err
+	}
+	resources := req.GetResources()
+	results := make([]*pbc.PolicyResult, len(resources))
+	for i, resource := range resources {
+		results[i] = evaluateSupportPolicy(resource, at, horizonDays, severity)
+	}
+	return &pbc.EvaluatePoliciesResponse{Results: results}, nil
+}
+
+func evaluateSupportPolicy(
+	resource *pbc.ResourceDescriptor, at time.Time, horizonDays int, severity pbc.PolicySeverity,
+) *pbc.PolicyResult {
+	if provider := resource.GetProvider(); !strings.Contains(provider, "aws") {
+		return policyNotApplicable(fmt.Sprintf("provider %q is not AWS", provider))
+	}
+	quote, reason, covered := supportPolicyQuote(resource, at)
+	if !covered {
+		return policyNotApplicable(reason)
+	}
+	lifecycle := quote.lifecycle
+	if lifecycle == nil {
+		return &pbc.PolicyResult{}
+	}
+
+	product, version := lifecycle.GetProduct(), lifecycle.GetVersion()
+	switch lifecycle.GetCurrentPhase() {
+	case supportEnd:
+		return policyFail(severity, fmt.Sprintf("%s %s reached end of extended support on %s UTC.",
+			product, version, supportPolicyDate(quote.schedule.endOfLife)))
+	case supportExtended:
+		return policyFail(severity, fmt.Sprintf("%s %s is in extended support since %s UTC; standard support ended.",
+			product, version, supportPolicyDate(quote.schedule.standardEnd)))
+	case supportStandard:
+		deadline := quote.schedule.standardEnd
+		if withinSupportHorizon(deadline, at, horizonDays) {
+			return policyFail(severity, fmt.Sprintf(
+				"%s %s leaves standard support on %s UTC, within the %d-day horizon.",
+				product, version, supportPolicyDate(deadline), horizonDays))
+		}
+		return policyOutcome(pbc.PolicyOutcome_POLICY_OUTCOME_PASS, pbc.PolicySeverity_POLICY_SEVERITY_UNSPECIFIED,
+			fmt.Sprintf("%s %s is in standard support until %s UTC.", product, version, supportPolicyDate(deadline)))
+	case pbc.SupportPhase_SUPPORT_PHASE_UNSPECIFIED:
+		// The calendar did not place the date in a phase: unknown, never PASS.
+	}
+	return &pbc.PolicyResult{}
+}
+
+// supportPolicyQuote returns the support quote of a covered resource. covered
+// is false, with a reason, when the rule does not apply to the resource. A
+// covered resource that cannot be evaluated returns a quote with no lifecycle.
+func supportPolicyQuote(resource *pbc.ResourceDescriptor, at time.Time) (supportQuote, string, bool) {
+	var unknown supportQuote
+	resourceType := resource.GetResourceType()
+	if _, declined := awsNativeDeclines[resourceType]; declined {
+		if supportPolicyService(declinedClassicType(resourceType)) {
+			return unknown, "", true
+		}
+		return unknown, fmt.Sprintf("%s has no AWS extended support", resourceType), false
+	}
+
+	service := detectService(normalizeResourceType(resourceType))
+	if !supportPolicyService(service) {
+		return unknown, fmt.Sprintf(
+			"%s is not an RDS, Aurora, ElastiCache, or EKS cluster resource with AWS extended support",
+			resourceType,
+		), false
+	}
+
+	tags := pricingTags(resource)
+	version := tags[tagEngineVersion]
+	switch service {
+	case serviceRDS:
+		engine, known := policyRDSEngine(tags)
+		if !known {
+			return unknown, "", true
+		}
+		if rdsSupportProduct(engine) == "" {
+			return unknown, fmt.Sprintf("RDS engine %q has no AWS extended support", engine.input), false
+		}
+		quote, _ := rdsSupportQuote(resource, engine, version, at)
+		return quote, "", true
+	case serviceElastiCache:
+		switch policyEngineValue(tags["engine"]) {
+		case engineRedis:
+			return newSupportQuote(supportProductRedis, version, at), "", true
+		case elastiCacheEngineMemcached, elastiCacheEngineValkey:
+			return unknown, fmt.Sprintf("ElastiCache engine %q has no AWS extended support", tags["engine"]), false
+		default:
+			return unknown, "", true
+		}
+	default:
+		return newSupportQuote(supportProductEKS, version, at), "", true
+	}
+}
+
+// supportPolicyService reports whether the rule covers a detected service.
+// EKS node groups and Fargate types are separate services, so only clusters
+// match serviceEKS.
+func supportPolicyService(service string) bool {
+	return service == serviceRDS || service == serviceElastiCache || service == serviceEKS
+}
+
+// declinedClassicType resolves the service of an aws-native token that the
+// cost RPCs decline. The rule only needs the family, not the estimator inputs.
+func declinedClassicType(token string) string {
+	module, resource, ok := splitAWSNativeToken(token)
+	if !ok {
+		return token
+	}
+	return detectService(normalizeResourceType("aws:" + module + "/" + lowerFirst(resource) + ":" + resource))
+}
+
+// policyRDSEngine resolves the RDS engine. known is false when the engine is
+// missing, unknown at preview, or a value the plugin does not recognize, so
+// the cost estimate's MySQL default never decides a policy outcome.
+func policyRDSEngine(tags map[string]string) (rdsEngine, bool) {
+	var unknown rdsEngine
+	raw := policyEngineValue(firstTag(tags, "engine", "Engine"))
+	if raw == "" {
+		return unknown, false
+	}
+	engine := resolveRDSEngineValue(raw)
+	if engine.defaulted {
+		if _, aurora := rdsUnpricedEngineFamilies[engine.input]; !aurora {
+			return unknown, false
+		}
+	}
+	return engine, true
+}
+
+// policyEngineValue lowercases an engine value and treats the Pulumi unknown
+// placeholder as absent. pricingTags drops the placeholder from attributes
+// but copies it from tags.
+func policyEngineValue(raw string) string {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	if value == pulumiUnknownValue {
+		return ""
+	}
+	return value
+}
+
+func supportPolicyDate(date time.Time) string {
+	return date.UTC().Format(time.DateOnly)
+}
+
+func policyFail(severity pbc.PolicySeverity, message string) *pbc.PolicyResult {
+	return policyOutcome(pbc.PolicyOutcome_POLICY_OUTCOME_FAIL, severity, message)
+}
+
+func policyNotApplicable(reason string) *pbc.PolicyResult {
+	return policyOutcome(
+		pbc.PolicyOutcome_POLICY_OUTCOME_NOT_APPLICABLE,
+		pbc.PolicySeverity_POLICY_SEVERITY_UNSPECIFIED,
+		reason,
+	)
+}
+
+func policyOutcome(outcome pbc.PolicyOutcome, severity pbc.PolicySeverity, message string) *pbc.PolicyResult {
+	return &pbc.PolicyResult{Result: &pbc.PolicyResult_Evaluation{Evaluation: &pbc.PolicyEvaluation{
+		Outcomes: []*pbc.PolicyRuleOutcome{{
+			RuleId:   SupportPolicyRuleID,
+			Outcome:  outcome,
+			Severity: severity,
+			Message:  message,
+		}},
+	}}}
+}
