@@ -57,7 +57,10 @@
   cost RPCs refuse or decline those tokens, but the rule reads only engine
   and version, which their schemas carry. (Review changed the first plan,
   which left the replication group with no result and the other two
-  NOT_APPLICABLE.)
+  NOT_APPLICABLE.) aws-native has no cluster-instance token, so a
+  `DbInstance` with an Aurora engine and a `dbClusterIdentifier` is judged as
+  `aws:rds/clusterInstance:ClusterInstance`. Without the identifier it gets no
+  result, like a classic `rds/instance` with an Aurora engine.
 - **Rationale**: NOT_APPLICABLE would hide a Redis replication group on an
   old version.
 

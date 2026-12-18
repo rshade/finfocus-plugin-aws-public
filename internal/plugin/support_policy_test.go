@@ -416,6 +416,21 @@ func TestEvaluateSupportPolicies_AWSNativeTokens(t *testing.T) {
 				"engineVersion": structpb.NewStringValue("13.9"),
 			}},
 		}},
+		{"aurora db instance in a cluster", &pbc.ResourceDescriptor{
+			Provider: "aws-native", ResourceType: "aws-native:rds:DbInstance",
+			Attributes: &structpb.Struct{Fields: map[string]*structpb.Value{
+				"engine":              structpb.NewStringValue("aurora-postgresql"),
+				"engineVersion":       structpb.NewStringValue("13.9"),
+				"dbClusterIdentifier": structpb.NewStringValue("orders"),
+			}},
+		}},
+		{"aurora db instance in a cluster created at preview", &pbc.ResourceDescriptor{
+			Provider: "aws-native", ResourceType: "aws-native:rds:DbInstance",
+			Tags: map[string]string{
+				"engine": "aurora-mysql", "engineVersion": "5.7.mysql_aurora.2.11.2",
+				"dbClusterIdentifier": pulumiUnknownValue,
+			},
+		}},
 		{"elasticache cache cluster", &pbc.ResourceDescriptor{
 			Provider: "aws-native", ResourceType: "aws-native:elasticache:CacheCluster",
 			Attributes: &structpb.Struct{Fields: map[string]*structpb.Value{
@@ -436,6 +451,24 @@ func TestEvaluateSupportPolicies_AWSNativeTokens(t *testing.T) {
 			outcome := ruleOutcome(t, evaluateOne(t, tt.resource, at, 90, pbc.PolicySeverity_POLICY_SEVERITY_ADVISORY))
 			assert.Equal(t, pbc.PolicyOutcome_POLICY_OUTCOME_FAIL, outcome.GetOutcome())
 		})
+	}
+}
+
+// TestEvaluateSupportPolicies_NativeAuroraInstanceNeedsCluster verifies that
+// an aws-native DbInstance with an Aurora engine is judged as a cluster member
+// only when it names a cluster. Without dbClusterIdentifier it gets no result,
+// as a classic rds/instance with an Aurora engine does, and never PASS.
+func TestEvaluateSupportPolicies_NativeAuroraInstanceNeedsCluster(t *testing.T) {
+	at := policyDate(t, "2026-12-17")
+	for _, cluster := range []string{"", "  "} {
+		resource := &pbc.ResourceDescriptor{
+			Provider: "aws-native", ResourceType: "aws-native:rds:DbInstance",
+			Tags: map[string]string{
+				"engine": "aurora-postgresql", "engineVersion": "13.9", "dbClusterIdentifier": cluster,
+			},
+		}
+		result := evaluateOne(t, resource, at, 90, pbc.PolicySeverity_POLICY_SEVERITY_MANDATORY)
+		assert.Nil(t, result.GetResult(), "dbClusterIdentifier %q: want unknown, got %v", cluster, result)
 	}
 }
 

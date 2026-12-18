@@ -142,6 +142,22 @@ var policyNativeTypes = map[string]string{
 	"aws-native:elasticache:ReplicationGroup": "aws:elasticache/replicationGroup:ReplicationGroup",
 }
 
+const policyAuroraClusterInstance = "aws:rds/clusterInstance:ClusterInstance"
+
+// policyNativeAuroraMember reports whether an aws-native DbInstance is an
+// Aurora cluster member: aws-native has no ClusterInstance token, so a member
+// is a DbInstance with an Aurora engine and a dbClusterIdentifier. Only the
+// identifier's presence matters, so a Pulumi-unknown value still counts. The
+// cost RPCs keep pricing the token as an ordinary RDS instance.
+func policyNativeAuroraMember(resource *pbc.ResourceDescriptor, in resourceInputs, engine rdsEngine) bool {
+	if resource.GetResourceType() != "aws-native:rds:DbInstance" ||
+		!auroraSupportProduct(rdsSupportProduct(engine)) {
+		return false
+	}
+	cluster, ok := in.String("dbClusterIdentifier")
+	return ok && strings.TrimSpace(cluster) != ""
+}
+
 // supportPolicyQuote returns the support quote of a covered resource. covered
 // is false, with a reason, when the rule does not apply to the resource. A
 // covered resource that cannot be evaluated returns a quote with no lifecycle.
@@ -173,6 +189,9 @@ func supportPolicyQuote(resource *pbc.ResourceDescriptor, at time.Time) (support
 		}
 		if rdsSupportProduct(engine) == "" {
 			return unknown, fmt.Sprintf("RDS engine %q has no AWS extended support", engine.input), false
+		}
+		if policyNativeAuroraMember(resource, in, engine) {
+			resourceType = policyAuroraClusterInstance
 		}
 	case serviceElastiCache:
 		raw, known := policyInput(in, "engine")
