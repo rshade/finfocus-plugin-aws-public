@@ -72,19 +72,19 @@ When the release PR is merged, release-please automatically:
 1. **Creates Git Tag**: `vX.Y.Z`
 2. **Triggers GoReleaser Workflow**: `.github/workflows/release.yml`
 
-GoReleaser then:
+The workflow then:
 
-1. Generates pricing data for all regions (dummy data currently)
-2. Builds binaries for each region:
-   - `finfocus-plugin-aws-public-us-east-1` (Linux, Darwin, Windows × amd64, arm64)
-   - `finfocus-plugin-aws-public-us-west-2` (Linux, Darwin, Windows × amd64, arm64)
-   - `finfocus-plugin-aws-public-eu-west-1` (Linux, Darwin, Windows × amd64, arm64)
-3. Creates GitHub Release with:
-   - Changelog from release-please
-   - Binary archives (tar.gz for Linux/Darwin, zip for Windows)
-   - Checksums file
+1. Reads the region list from `internal/pricing/regions.yaml`
+2. Builds each region in its own job, in parallel: that region's pricing,
+   then `finfocus-plugin-aws-public-<region>` for Linux, Darwin, and
+   Windows on amd64 and arm64
+3. Builds the multi-region router (`finfocus-plugin-aws-public`) for the
+   same six targets
+4. Once every region and the router have built, uploads every archive and
+   `checksums.txt` to the release in one step
 
-**Total Binaries**: 18 (3 regions × 3 OS × 2 architectures)
+**Total assets**: regions × 6 + 6 router archives, plus `checksums.txt`
+(67 for 10 regions)
 
 ### 5. Verify Release
 
@@ -95,15 +95,15 @@ After the release workflow completes:
 gh release list
 
 # Download and test a binary
-gh release download vX.Y.Z --pattern '*us-east-1*linux_amd64*'
-tar -xzf finfocus-plugin-aws-public_vX.Y.Z_Linux_x86_64.tar.gz
+gh release download vX.Y.Z --pattern '*_Linux_x86_64_us-east-1.tar.gz'
+tar -xzf finfocus-plugin-aws-public_X.Y.Z_Linux_x86_64_us-east-1.tar.gz
 ./finfocus-plugin-aws-public-us-east-1
 # Should output: PORT=<port>
 ```
 
 **Post-Release Checklist**:
 
-- [ ] Verify GitHub Release exists with all 18 binaries
+- [ ] Verify GitHub Release has every archive plus `checksums.txt` (67 for 10 regions)
 - [ ] Download and smoke test at least one binary per OS
 - [ ] Confirm checksums.txt is present
 - [ ] Verify CHANGELOG.md is updated on main branch
@@ -115,26 +115,51 @@ If automated release fails, you can create a manual release:
 
 ### Option 1: Retry GitHub Actions Workflow
 
+Prefer rerunning the failed jobs. The rerun rebuilds only the failed
+region, then publishes, reusing the other jobs' archives, which are kept
+for three days. A rerun keeps the `release` event, so `docker-publish.yml`
+still publishes the Docker image afterwards:
+
 ```bash
-# Re-run the failed workflow from GitHub UI
-# Or via CLI:
-gh workflow run release.yml --ref vX.Y.Z
+gh run rerun <run-id> --failed
 ```
 
-### Option 2: Local GoReleaser Release
+After three days, or to start over, dispatch the workflow for the tag. A
+dispatched run is a `workflow_dispatch` event, which `docker-publish.yml`
+skips, so publish the image yourself once the release run succeeds:
+
+```bash
+gh workflow run release.yml -f tag=vX.Y.Z
+gh workflow run docker-publish.yml -f tag=vX.Y.Z
+```
+
+To check a build without uploading anything:
+
+```bash
+gh workflow run release.yml -f tag=vX.Y.Z -f dry_run=true
+```
+
+### Option 2: Local Release
+
+The same scripts the workflow runs, one region at a time. Each region
+needs a few GB of disk; `release-region.sh` clears the Go build cache when
+it finishes.
 
 ```bash
 # Ensure you're on the correct tag
 git checkout vX.Y.Z
+make generate-carbon-data
 
-# Generate pricing data
-go run ./tools/generate-pricing --regions us-east-1,us-west-2,eu-west-1 --out-dir ./internal/pricing/data
+# Each region generates its own pricing and adds 6 archives to dist/
+for region in $(go -C tools/parse-regions run . -config ../../internal/pricing/regions.yaml -field name); do
+  bash ./scripts/release-region.sh "$region"
+done
+bash ./scripts/release-router.sh
+bash ./scripts/verify-release-binaries.sh dist/
 
-# Run GoReleaser (requires GITHUB_TOKEN)
-export GITHUB_TOKEN=<your-token>
-goreleaser release --clean
-
-# This will create the GitHub Release with binaries
+# No ./ prefix: the router verifies these names (#351)
+(cd dist && sha256sum -- *.tar.gz *.zip > checksums.txt)
+gh release upload vX.Y.Z dist/*.tar.gz dist/*.zip dist/checksums.txt --clobber
 ```
 
 ### Option 3: Manual Tag Creation
@@ -146,7 +171,8 @@ If release-please fails to create a tag:
 git tag -a vX.Y.Z -m "Release vX.Y.Z"
 git push origin vX.Y.Z
 
-# This triggers the release workflow
+# Creating the release triggers the release workflow (a tag push alone does not)
+gh release create vX.Y.Z --generate-notes
 ```
 
 ## Version Strategy
@@ -235,11 +261,10 @@ git log v1.2.0..HEAD --oneline
 **Check**:
 
 ```bash
-# Verify pricing data generation
-go run ./tools/generate-pricing --regions us-east-1,us-west-2,eu-west-1 --out-dir ./internal/pricing/data
-
-# Test local build
-goreleaser build --snapshot --clean
+# Generate one region's pricing and build its six targets, as CI does
+make generate-carbon-data
+bash ./scripts/build-region.sh us-east-1 --snapshot
+bash ./scripts/verify-region-binaries.sh dist us-east-1
 ```
 
 ### Binary Missing from Release

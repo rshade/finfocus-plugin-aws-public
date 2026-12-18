@@ -10,9 +10,6 @@ security overhead of cloud credentials.
 
 ## Immediate Focus [In Progress / Planned]
 
-- **[Planned] Build Infrastructure:**
-  - [ ] #524 Build release regions in a per-region matrix and publish from
-    one job; unblocked now that #523 has shipped the pull request matrix [M]
 - **[Ready] Router Hardening:**
   - [ ] #351 Re-enable strict checksum verification for region binary
     downloads [S]
@@ -87,6 +84,7 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #524 `release`: regions built in parallel jobs, published from one job. Closed 2026-12-15. [M]
 - [x] #536 `router`: concurrent cold starts install region binaries atomically. Closed 2026-12-15. [M]
 - [x] #287 `build`: `regions.yaml` is the only region list; scripts read it. Closed 2026-12-14. [M]
 - [x] `plugin`: `aws-native:` type tokens priced through their `aws:` twins. [M]

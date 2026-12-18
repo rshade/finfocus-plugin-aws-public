@@ -130,16 +130,35 @@ workflow. `scripts/build-region.sh` reads the region-to-tag mapping from
 needs no script edit. `make verify-region-mappings` (part of `make lint`)
 fails when a script or the Makefile carries its own region table.
 
-### Sequential Building in Releases
+### Region Builds in Releases
 
-Due to build image disk constraints, `release.yml` still builds regions
-sequentially on one runner. #524 moves releases to the same matrix.
-Each release:
+`release.yml` (the `GoReleaser` workflow) builds a release the same way.
+Every build job checks out the release tag, so the region list and the
+scripts are the ones of the release being built:
 
-1. Generate shared configurations
-2. Build one region at a time
-3. Clean cache between builds
-4. Verify each binary immediately
+1. `Plan regions` reads `regions.yaml` with `tools/parse-regions`
+2. One `Region (<region>)` job per region runs
+   `scripts/release-region.sh`, checks the binaries with
+   `scripts/verify-release-binaries.sh`, and uploads its six archives as
+   the artifact `region-<region>`
+3. `Router` runs `scripts/release-router.sh` and uploads the artifact
+   `router`
+4. `Publish` runs only when every region job and the router succeeded. It
+   downloads the artifacts, requires `regions x 6 + 6` archives, writes
+   `checksums.txt`, and uploads everything to the release in one step
+
+A release gets all of its assets or none. When a region job fails, use
+"Re-run failed jobs": it rebuilds only that region, then reruns `Publish`,
+which reuses the other jobs' artifacts. The artifacts are kept for three
+days, so rerun within that window, or rerun the whole workflow.
+
+A `dry_run` dispatch builds and checks everything but uploads nothing to
+the release. `Publish` keeps the asset list and `checksums.txt` as the
+artifact `release-dry-run` instead:
+
+```bash
+gh workflow run release.yml -f tag=vX.Y.Z -f dry_run=true
+```
 
 ## Verification
 
@@ -231,13 +250,11 @@ scripts/
 ## Performance Considerations
 
 - **Binary Size**: Each region binary contains only its pricing data
-- **Build Time**: Sequential building prevents disk exhaustion
-- **Cache Management**: Go build cache cleared between regions
-- **CI/CD**: Generation runs once, then regions build in parallel where possible
+- **Build Time**: Each region builds on its own runner, in parallel
+- **Disk**: One region per runner keeps each build within one runner's disk
 
 ## Future Enhancements
 
-- Parallel region building (if disk constraints allow)
 - Automatic region detection from AWS APIs
 - Region-specific feature flags
 - Enhanced validation with AWS region metadata
