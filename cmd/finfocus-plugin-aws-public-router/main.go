@@ -12,7 +12,9 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
+	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 
+	"github.com/rshade/finfocus-plugin-aws-public/internal/plugin"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginid"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginsettings"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/router"
@@ -68,6 +70,13 @@ func run() error {
 	// Create router plugin
 	routerPlugin := router.NewPlugin(version, logger, binaryDir, offline, downloader)
 
+	// Checked before warm-up, so an invalid value stops startup before any
+	// child is launched or downloaded.
+	served, err := withSupportPolicy(routerPlugin, logger)
+	if err != nil {
+		return err
+	}
+
 	logger.Info().
 		Str("binary_dir", binaryDir).
 		Bool("offline", offline).
@@ -111,7 +120,7 @@ func run() error {
 	maps.Copy(routerMeta, cfnparse.ParseMetadata())
 
 	config := pluginsdk.ServeConfig{
-		Plugin: routerPlugin,
+		Plugin: served,
 		Port:   port,
 		PluginInfo: &pluginsdk.PluginInfo{
 			Name:        pluginid.Name,
@@ -134,4 +143,27 @@ func run() error {
 	}
 
 	return nil
+}
+
+// withSupportPolicy reads FINFOCUS_PLUGIN_AWS_PUBLIC_SUPPORT_POLICY and returns
+// the value to serve. With the rule off it is routerPlugin itself, because the
+// SDK registers PolicySourceService for any served value that implements
+// EvaluatePolicies. With advisory or mandatory it is the wrapper that answers
+// the rule in process, with the FINFOCUS_SUPPORT_UPGRADE_HORIZON_DAYS horizon.
+// An invalid value is logged and returned, so startup fails instead of a typo
+// silently turning the rule off.
+func withSupportPolicy(routerPlugin *router.Plugin, logger zerolog.Logger) (pluginsdk.Plugin, error) {
+	severity, err := pluginsettings.ParseSupportPolicy(os.Getenv(pluginsettings.SupportPolicyEnv))
+	if err != nil {
+		logger.Error().Err(err).Str("variable", pluginsettings.SupportPolicyEnv).Msg("invalid support policy setting")
+		return nil, err
+	}
+	if severity == pbc.PolicySeverity_POLICY_SEVERITY_UNSPECIFIED {
+		return routerPlugin, nil
+	}
+	logger.Info().
+		Str("rule_id", plugin.SupportPolicyRuleID).
+		Str("severity", severity.String()).
+		Msg("support policy rule enabled")
+	return router.NewPolicySource(routerPlugin, severity, plugin.SupportUpgradeHorizonDays(logger)), nil
 }
