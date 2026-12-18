@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.4](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.3...v0.3.4) (2026-12-18)
+
+
+### Features
+
+* **plugin:** optional extended-support policy rule as a policy source ([#554](https://github.com/rshade/finfocus-plugin-aws-public/issues/554)) ([b57d8cc](https://github.com/rshade/finfocus-plugin-aws-public/commit/b57d8cc3b968c50473671a89a687c0dc9d45828b))
+* **plugin:** parse CloudFormation and SAM templates for pricing ([#544](https://github.com/rshade/finfocus-plugin-aws-public/issues/544)) ([9ef7333](https://github.com/rshade/finfocus-plugin-aws-public/commit/9ef733391b75212fed357b9c8b1e7609bdd54555))
+* **plugin:** price aws-native type tokens through their aws twins ([#539](https://github.com/rshade/finfocus-plugin-aws-public/issues/539)) ([6521398](https://github.com/rshade/finfocus-plugin-aws-public/commit/652139888b8d9531a3f26be35cf493444cb17bb1))
+
+
+### Bug Fixes
+
+* **plugin:** support only the resource types each estimator prices ([#547](https://github.com/rshade/finfocus-plugin-aws-public/issues/547)) ([f5d004c](https://github.com/rshade/finfocus-plugin-aws-public/commit/f5d004c0f3ac37372033342ef9b89189690e7272))
+* **router:** install downloaded region binaries atomically ([#552](https://github.com/rshade/finfocus-plugin-aws-public/issues/552)) ([7388f3d](https://github.com/rshade/finfocus-plugin-aws-public/commit/7388f3d84f32f7dadf2187dc670612afdb479cc9)), closes [#536](https://github.com/rshade/finfocus-plugin-aws-public/issues/536)
+
 ## [0.3.3](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.2...v0.3.3) (2026-12-09)
 
 
