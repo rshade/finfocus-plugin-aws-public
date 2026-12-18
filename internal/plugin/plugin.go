@@ -125,7 +125,7 @@ func NewAWSPublicPlugin(
 		strictValidation: strictValidation,
 		typeRegistry:     typeregistry.New(),
 
-		supportUpgradeHorizonDays: supportUpgradeHorizonDays(logger),
+		supportUpgradeHorizonDays: SupportUpgradeHorizonDays(logger),
 	}
 }
 

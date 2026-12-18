@@ -15,7 +15,11 @@ import (
 
 const modTypeVersionUpgrade = "version_upgrade"
 
-func supportUpgradeHorizonDays(logger zerolog.Logger) int {
+// SupportUpgradeHorizonDays reads FINFOCUS_SUPPORT_UPGRADE_HORIZON_DAYS, the
+// lookahead shared by version upgrade recommendations and the extended-support
+// policy rule. An empty value gives the default of 90 days. A negative or
+// non-numeric value logs a warning on logger and gives the default.
+func SupportUpgradeHorizonDays(logger zerolog.Logger) int {
 	raw := os.Getenv(pluginsettings.SupportUpgradeHorizonEnv)
 	if raw == "" {
 		return pluginsettings.DefaultSupportUpgradeHorizonDays
@@ -121,7 +125,7 @@ func supportUpgradeWindows(
 	if standard.GetPhase() != supportStandard || standard.MonthlyCost == nil || standard.GetEnd() == nil {
 		return nil, nil
 	}
-	if phase == supportStandard && standard.GetEnd().AsTime().After(at.UTC().AddDate(0, 0, horizonDays)) {
+	if phase == supportStandard && !withinSupportHorizon(standard.GetEnd().AsTime(), at, horizonDays) {
 		return nil, nil
 	}
 	for _, window := range windows[1:] {
@@ -137,4 +141,11 @@ func supportUpgradeWindows(
 		}
 	}
 	return nil, nil
+}
+
+// withinSupportHorizon reports whether a standard support deadline falls on or
+// before at plus horizonDays. Recommendations and the policy rule share it, so
+// a deadline exactly at the horizon counts for both.
+func withinSupportHorizon(deadline, at time.Time, horizonDays int) bool {
+	return !deadline.After(at.UTC().AddDate(0, 0, horizonDays))
 }
