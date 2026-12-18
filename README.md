@@ -268,6 +268,41 @@ avoided and shows the AWS support deadline and its source. Set
 `FINFOCUS_SUPPORT_UPGRADE_HORIZON_DAYS` to change the default window of 90 days.
 Set it to `0` to show recommendations only after extended support starts.
 
+**Extended-support policy rule (optional)**
+
+The plugin can serve one policy rule, `aws-extended-support`, through the
+finfocus-spec `PolicySourceService`, so `finfocus policy check` can fail a
+planned resource before an extended-support fee starts. The rule is off by
+default. Set `FINFOCUS_PLUGIN_AWS_PUBLIC_SUPPORT_POLICY` to turn it on:
+
+| Value | Effect |
+| --- | --- |
+| unset or `off` | No policy source is served or advertised. Nothing else changes. |
+| `advisory` | Failures carry advisory severity. |
+| `mandatory` | Failures carry mandatory severity. |
+
+Any other value stops the plugin at startup with a message that names the
+variable. The region binaries and the router serve the rule the same way. The
+router answers in its own process and never starts a region binary for it.
+
+The rule covers RDS MySQL and PostgreSQL instances, Aurora MySQL and
+PostgreSQL clusters and cluster instances, ElastiCache Redis OSS clusters, and
+EKS clusters. It reads the same engine and version inputs as the support
+lifecycle in the preceding section, and the embedded AWS support calendar
+decides the phase:
+
+| Case | Outcome |
+| --- | --- |
+| Version in extended support or past end of life | `FAIL` |
+| Standard support ends within `FINFOCUS_SUPPORT_UPGRADE_HORIZON_DAYS` (default 90) | `FAIL` |
+| Standard support ends after the horizon | `PASS` |
+| Any other resource type or provider, or Oracle, SQL Server, MariaDB, Memcached, or Valkey | `NOT_APPLICABLE` |
+| Engine or version missing, unknown at preview, malformed, or not in the calendar | No result (never `PASS`) |
+
+The rule judges the version only. A `support_type` pricing override or an EKS
+upgrade policy does not change the outcome, and support dates are the same in
+every region.
+
 ### Carbon Estimation
 
 AWS resources include carbon footprint estimation using the

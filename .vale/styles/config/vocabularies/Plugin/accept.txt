@@ -61,6 +61,7 @@ subagents
 Thoughtworks
 trace_id
 Trivy
+Valkey
 VPC
 VPCs
 zerolog
