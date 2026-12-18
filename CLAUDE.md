@@ -142,10 +142,18 @@ at startup. Rules:
 - NOT_APPLICABLE removes a resource from the host's compliance total, so it is
   only for types the rule does not cover, non-AWS providers, and recognized
   engines without extended support. A missing, Pulumi-unknown, or
-  unrecognized engine or version is an unset result, never PASS. `pricingTags`
-  keeps the unknown placeholder in tags, so `policyEngineValue` drops it.
-- The declined `aws-native:elasticache:ReplicationGroup` token gets an unset
-  result, not NOT_APPLICABLE.
+  unrecognized engine or version is an unset result, never PASS.
+- The rule reads its inputs with `policyInput` (`resourceInputs`), not
+  `pricingTags`: `pricingTags` skips an unknown attribute and falls back to a
+  tag, which would judge a stale version. In `supportVersion`, a malformed
+  Aurora MySQL version (`3.invalid`) maps to no major, and Redis `6.x` (the
+  Terraform and Pulumi spelling) maps to major 6.
+- `policyNativeTypes` maps `aws-native:rds:DbCluster`,
+  `aws-native:elasticache:CacheCluster`, and
+  `aws-native:elasticache:ReplicationGroup` to their classic types. The cost
+  RPCs refuse or decline them, but the rule reads only engine and version,
+  which those schemas carry. Without the map they were NOT_APPLICABLE, which
+  hid old clusters from compliance.
 - `support_type` and the EKS upgrade policy do not change the outcome.
 
 ### Handler status codes (finfocus-spec v0.7.5+)

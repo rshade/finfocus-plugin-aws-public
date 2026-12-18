@@ -39,14 +39,16 @@ func policyResource(resourceType string, tags map[string]string) *pbc.ResourceDe
 }
 
 // evaluateOne runs EvaluateSupportPolicies for one resource and returns its
-// result, failing the test on a request error or a misaligned response.
+// result, failing the test on a request error or on a response the host's
+// pluginsdk.ValidateEvaluatePoliciesResponse would reject.
 func evaluateOne(
 	t *testing.T, resource *pbc.ResourceDescriptor, at time.Time, horizonDays int, severity pbc.PolicySeverity,
 ) *pbc.PolicyResult {
 	t.Helper()
-	resp, err := EvaluateSupportPolicies(
-		&pbc.EvaluatePoliciesRequest{Resources: []*pbc.ResourceDescriptor{resource}}, at, horizonDays, severity)
+	req := &pbc.EvaluatePoliciesRequest{Resources: []*pbc.ResourceDescriptor{resource}}
+	resp, err := EvaluateSupportPolicies(req, at, horizonDays, severity)
 	require.NoError(t, err)
+	require.NoError(t, pluginsdk.ValidateEvaluatePoliciesResponse(req, resp))
 	require.Len(t, resp.GetResults(), 1)
 	return resp.GetResults()[0]
 }
@@ -145,6 +147,15 @@ func TestEvaluateSupportPolicies_Outcomes(t *testing.T) {
 			at:      "2026-12-17",
 			want:    pbc.PolicyOutcome_POLICY_OUTCOME_FAIL,
 			message: []string{"elasticache-redis", "6.2", "standard support", "2027-02-01", "90-day"},
+		},
+		{
+			name: "elasticache redis 6.x, the Terraform and Pulumi spelling",
+			resource: policyResource("aws:elasticache/replicationGroup:ReplicationGroup", map[string]string{
+				"engine": "redis", "engineVersion": "6.x",
+			}),
+			at:      "2026-12-17",
+			want:    pbc.PolicyOutcome_POLICY_OUTCOME_FAIL,
+			message: []string{"elasticache-redis", "6.x", "2027-02-01"},
 		},
 		{
 			name: "eks extended",
@@ -301,10 +312,23 @@ func TestEvaluateSupportPolicies_Unknown(t *testing.T) {
 		})},
 		{"eks version absent", policyResource(policyTypeEKS, nil)},
 		{"eks version not in calendar", policyResource(policyTypeEKS, map[string]string{"version": "1.99"})},
-		{"aws-native elasticache replication group", &pbc.ResourceDescriptor{
-			Provider: "aws-native", ResourceType: "aws-native:elasticache:ReplicationGroup",
-			Tags: map[string]string{"engine": "redis", "engineVersion": "6.2"},
+		{"eks version unknown in attribute, known in tag", &pbc.ResourceDescriptor{
+			Provider: providerAWS, ResourceType: policyTypeEKS,
+			Tags: map[string]string{"version": "1.37"},
+			Attributes: &structpb.Struct{Fields: map[string]*structpb.Value{
+				"version": structpb.NewStringValue(pulumiUnknownValue),
+			}},
 		}},
+		{"rds engine unknown in attribute, known in tag", &pbc.ResourceDescriptor{
+			Provider: providerAWS, ResourceType: policyTypeRDS,
+			Tags: map[string]string{"engine": "postgres", "engineVersion": "11.22"},
+			Attributes: &structpb.Struct{Fields: map[string]*structpb.Value{
+				"engine": structpb.NewStringValue(pulumiUnknownValue),
+			}},
+		}},
+		{"aurora mysql version malformed", policyResource("aws:rds/cluster:Cluster", map[string]string{
+			"engine": "aurora-mysql", "engineVersion": "3.invalid",
+		})},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -344,6 +368,14 @@ func TestEvaluateSupportPolicies_NotApplicable(t *testing.T) {
 		{"elasticache valkey", policyResource(policyTypeElastiCache, map[string]string{
 			"engine": "valkey", "engineVersion": "8.0",
 		})},
+		{"aws-native eks node group", &pbc.ResourceDescriptor{
+			Provider: "aws-native", ResourceType: "aws-native:eks:Nodegroup",
+			Tags: map[string]string{"version": "1.31"},
+		}},
+		{"aws-native rds proxy", &pbc.ResourceDescriptor{
+			Provider: "aws-native", ResourceType: "aws-native:rds:DbProxy",
+			Tags: map[string]string{"engineFamily": "POSTGRESQL"},
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -356,7 +388,9 @@ func TestEvaluateSupportPolicies_NotApplicable(t *testing.T) {
 }
 
 // TestEvaluateSupportPolicies_AWSNativeTokens verifies that aws-native tokens
-// whose classic twin the rule covers are judged the same way.
+// whose classic twin the rule covers are judged the same way, including the
+// Aurora cluster and ElastiCache tokens the cost RPCs refuse or decline: the
+// rule reads only engine and version, which those schemas carry.
 func TestEvaluateSupportPolicies_AWSNativeTokens(t *testing.T) {
 	at := policyDate(t, "2026-12-17")
 	tests := []struct {
@@ -370,6 +404,27 @@ func TestEvaluateSupportPolicies_AWSNativeTokens(t *testing.T) {
 		{"eks cluster", &pbc.ResourceDescriptor{
 			Provider: "aws-native", ResourceType: "aws-native:eks:Cluster",
 			Tags: map[string]string{"version": "1.34"},
+		}},
+		{"aurora db cluster", &pbc.ResourceDescriptor{
+			Provider: "aws-native", ResourceType: "aws-native:rds:DbCluster",
+			Attributes: &structpb.Struct{Fields: map[string]*structpb.Value{
+				"engine":        structpb.NewStringValue("aurora-postgresql"),
+				"engineVersion": structpb.NewStringValue("13.9"),
+			}},
+		}},
+		{"elasticache cache cluster", &pbc.ResourceDescriptor{
+			Provider: "aws-native", ResourceType: "aws-native:elasticache:CacheCluster",
+			Attributes: &structpb.Struct{Fields: map[string]*structpb.Value{
+				"engine":        structpb.NewStringValue("redis"),
+				"engineVersion": structpb.NewStringValue("5.0.6"),
+			}},
+		}},
+		{"elasticache replication group", &pbc.ResourceDescriptor{
+			Provider: "aws-native", ResourceType: "aws-native:elasticache:ReplicationGroup",
+			Attributes: &structpb.Struct{Fields: map[string]*structpb.Value{
+				"engine":        structpb.NewStringValue("redis"),
+				"engineVersion": structpb.NewStringValue("5.0.6"),
+			}},
 		}},
 	}
 	for _, tt := range tests {
@@ -419,6 +474,7 @@ func TestEvaluateSupportPolicies_BatchOrder(t *testing.T) {
 	resp, err := EvaluateSupportPolicies(
 		req, policyDate(t, "2026-12-17"), 90, pbc.PolicySeverity_POLICY_SEVERITY_ADVISORY)
 	require.NoError(t, err)
+	require.NoError(t, pluginsdk.ValidateEvaluatePoliciesResponse(req, resp))
 	require.Len(t, resp.GetResults(), 4)
 	assert.Equal(t, pbc.PolicyOutcome_POLICY_OUTCOME_PASS, ruleOutcome(t, resp.GetResults()[0]).GetOutcome())
 	assert.Equal(t, pbc.PolicyOutcome_POLICY_OUTCOME_FAIL, ruleOutcome(t, resp.GetResults()[1]).GetOutcome())

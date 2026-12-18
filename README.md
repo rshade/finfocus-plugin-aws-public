@@ -289,7 +289,10 @@ The rule covers RDS MySQL and PostgreSQL instances, Aurora MySQL and
 PostgreSQL clusters and cluster instances, ElastiCache Redis OSS clusters, and
 EKS clusters. It reads the same engine and version inputs as the support
 lifecycle in the preceding section, and the embedded AWS support calendar
-decides the phase:
+decides the phase. The `aws-native` RDS cluster and ElastiCache cluster and
+replication group tokens are judged like their classic types, even though
+cost estimates do not price them. An attribute that is unknown at preview
+counts as unknown even when a tag carries a value:
 
 | Case | Outcome |
 | --- | --- |

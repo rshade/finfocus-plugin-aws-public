@@ -132,52 +132,74 @@ func evaluateSupportPolicy(
 	return &pbc.PolicyResult{}
 }
 
+// policyNativeTypes maps aws-native tokens that the cost RPCs refuse or
+// decline to the classic type the rule judges. The rule reads only the engine
+// and version, which these schemas carry under the classic Pulumi names, so
+// the reasons those tokens are not priced do not apply here.
+var policyNativeTypes = map[string]string{
+	"aws-native:rds:DbCluster":                "aws:rds/cluster:Cluster",
+	"aws-native:elasticache:CacheCluster":     "aws:elasticache/cluster:Cluster",
+	"aws-native:elasticache:ReplicationGroup": "aws:elasticache/replicationGroup:ReplicationGroup",
+}
+
 // supportPolicyQuote returns the support quote of a covered resource. covered
 // is false, with a reason, when the rule does not apply to the resource. A
 // covered resource that cannot be evaluated returns a quote with no lifecycle.
 func supportPolicyQuote(resource *pbc.ResourceDescriptor, at time.Time) (supportQuote, string, bool) {
 	var unknown supportQuote
 	resourceType := resource.GetResourceType()
-	if _, declined := awsNativeDeclines[resourceType]; declined {
-		if supportPolicyService(declinedClassicType(resourceType)) {
-			return unknown, "", true
-		}
-		return unknown, fmt.Sprintf("%s has no AWS extended support", resourceType), false
+	if classic, ok := policyNativeTypes[resourceType]; ok {
+		resourceType = classic
 	}
-
 	service := detectService(normalizeResourceType(resourceType))
 	if !supportPolicyService(service) {
 		return unknown, fmt.Sprintf(
 			"%s is not an RDS, Aurora, ElastiCache, or EKS cluster resource with AWS extended support",
-			resourceType,
+			resource.GetResourceType(),
 		), false
 	}
 
-	tags := pricingTags(resource)
-	version := tags[tagEngineVersion]
+	in := newResourceInputs(resource)
+	var product string
+	var engine rdsEngine
 	switch service {
 	case serviceRDS:
-		engine, known := policyRDSEngine(tags)
+		raw, known := policyInput(in, "engine", "Engine")
 		if !known {
+			return unknown, "", true
+		}
+		if engine, known = policyRDSEngine(raw); !known {
 			return unknown, "", true
 		}
 		if rdsSupportProduct(engine) == "" {
 			return unknown, fmt.Sprintf("RDS engine %q has no AWS extended support", engine.input), false
 		}
-		quote, _ := rdsSupportQuote(resource, engine, version, at)
-		return quote, "", true
 	case serviceElastiCache:
-		switch policyEngineValue(tags["engine"]) {
+		raw, known := policyInput(in, "engine")
+		if !known {
+			return unknown, "", true
+		}
+		switch strings.ToLower(raw) {
 		case engineRedis:
-			return newSupportQuote(supportProductRedis, version, at), "", true
+			product = supportProductRedis
 		case elastiCacheEngineMemcached, elastiCacheEngineValkey:
-			return unknown, fmt.Sprintf("ElastiCache engine %q has no AWS extended support", tags["engine"]), false
+			return unknown, fmt.Sprintf("ElastiCache engine %q has no AWS extended support", raw), false
 		default:
 			return unknown, "", true
 		}
 	default:
-		return newSupportQuote(supportProductEKS, version, at), "", true
+		product = supportProductEKS
 	}
+
+	version, known := policyInput(in, policyVersionKeys(service)...)
+	if !known {
+		return unknown, "", true
+	}
+	if service == serviceRDS {
+		quote, _ := rdsSupportQuote(resourceType, engine, version, at)
+		return quote, "", true
+	}
+	return newSupportQuote(product, version, at), "", true
 }
 
 // supportPolicyService reports whether the rule covers a detected service.
@@ -187,43 +209,44 @@ func supportPolicyService(service string) bool {
 	return service == serviceRDS || service == serviceElastiCache || service == serviceEKS
 }
 
-// declinedClassicType resolves the service of an aws-native token that the
-// cost RPCs decline. The rule only needs the family, not the estimator inputs.
-func declinedClassicType(token string) string {
-	module, resource, ok := splitAWSNativeToken(token)
-	if !ok {
-		return token
+// policyInput reads one rule input, attributes before tags. Unlike
+// pricingTags, it keeps the Pulumi unknown placeholder, so an unknown
+// attribute is never replaced by a tag. known is false for a missing, empty,
+// or unknown value, which the rule reports as no result.
+func policyInput(in resourceInputs, keys ...string) (string, bool) {
+	value, ok := in.String(keys...)
+	value = strings.TrimSpace(value)
+	if !ok || value == "" || value == pulumiUnknownValue {
+		return "", false
 	}
-	return detectService(normalizeResourceType("aws:" + module + "/" + lowerFirst(resource) + ":" + resource))
+	return value, true
 }
 
-// policyRDSEngine resolves the RDS engine. known is false when the engine is
-// missing, unknown at preview, or a value the plugin does not recognize, so
-// the cost estimate's MySQL default never decides a policy outcome.
-func policyRDSEngine(tags map[string]string) (rdsEngine, bool) {
-	var unknown rdsEngine
-	raw := policyEngineValue(firstTag(tags, "engine", "Engine"))
-	if raw == "" {
-		return unknown, false
+// policyVersionKeys lists the version input names of a covered service: its
+// aliases of engine_version (engineVersion, or version for EKS), then
+// engine_version itself.
+func policyVersionKeys(service string) []string {
+	var keys []string
+	for _, alias := range serviceAliases[service] {
+		if alias.to == tagEngineVersion {
+			keys = append(keys, alias.from)
+		}
 	}
-	engine := resolveRDSEngineValue(raw)
+	return append(keys, tagEngineVersion)
+}
+
+// policyRDSEngine resolves an RDS engine value. known is false for a value
+// the plugin does not recognize, so the cost estimate's MySQL default never
+// decides a policy outcome.
+func policyRDSEngine(raw string) (rdsEngine, bool) {
+	var unknown rdsEngine
+	engine := resolveRDSEngineValue(strings.ToLower(raw))
 	if engine.defaulted {
 		if _, aurora := rdsUnpricedEngineFamilies[engine.input]; !aurora {
 			return unknown, false
 		}
 	}
 	return engine, true
-}
-
-// policyEngineValue lowercases an engine value and treats the Pulumi unknown
-// placeholder as absent. pricingTags drops the placeholder from attributes
-// but copies it from tags.
-func policyEngineValue(raw string) string {
-	value := strings.ToLower(strings.TrimSpace(raw))
-	if value == pulumiUnknownValue {
-		return ""
-	}
-	return value
 }
 
 func supportPolicyDate(date time.Time) string {

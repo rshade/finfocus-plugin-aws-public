@@ -30,7 +30,7 @@ first.
 
 **Independent Test**: `go test ./internal/plugin -run SupportPolicy`
 
-- [x] T007 [US3] Add failing cases for absent, Pulumi-unknown (tag and attribute), unparseable, and uncalendared versions; absent, unknown, and unrecognized engines; NOT_APPLICABLE for EC2, EKS node group, foreign provider, Oracle, SQL Server, MariaDB, Memcached, Valkey; no result for `aws-native:elasticache:ReplicationGroup`; `support_type` and EKS `upgradePolicy` not changing the outcome; request validation errors; result order in internal/plugin/support_policy_test.go
+- [x] T007 [US3] Add failing cases for absent, Pulumi-unknown (tag and attribute), unparseable, and uncalendared versions; absent, unknown, and unrecognized engines; NOT_APPLICABLE for EC2, EKS node group, foreign provider, Oracle, SQL Server, MariaDB, Memcached, Valkey; aws-native Aurora cluster and ElastiCache tokens judged like their classic types; `support_type` and EKS `upgradePolicy` not changing the outcome; request validation errors; result order in internal/plugin/support_policy_test.go
 - [x] T008 [US3] Handle those cases in internal/plugin/support_policy.go
 
 ## Phase 5: User Story 2 - Nothing changes until a team opts in (P1)

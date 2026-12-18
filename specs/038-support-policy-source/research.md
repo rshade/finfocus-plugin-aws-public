@@ -44,15 +44,20 @@
 - **Rationale**: The proto forbids PASS for a resource that was not
   evaluated. NOT_APPLICABLE removes a resource from the compliance total,
   so it is only safe when the plugin knows the rule cannot apply.
-- **Detail**: `pricingTags` drops the placeholder from attributes but
-  copies it from tags, so the evaluator treats a placeholder engine as
-  absent.
+- **Detail**: `pricingTags` skips a placeholder attribute and falls back to
+  a tag, so the evaluator reads its inputs with `resourceInputs` instead,
+  where an unknown attribute stays unknown. A malformed Aurora MySQL version
+  maps to no calendar major.
 
 ## R5. aws-native tokens
 
-- **Decision**: Classify with the same normalization as the cost RPCs. The
-  declined `aws-native:elasticache:ReplicationGroup` token gets no result,
-  because it is an ElastiCache type whose inputs the plugin does not read.
+- **Decision**: Classify with the same normalization as the cost RPCs, after
+  mapping `aws-native:rds:DbCluster`, `aws-native:elasticache:CacheCluster`,
+  and `aws-native:elasticache:ReplicationGroup` to their classic types. The
+  cost RPCs refuse or decline those tokens, but the rule reads only engine
+  and version, which their schemas carry. (Review changed the first plan,
+  which left the replication group with no result and the other two
+  NOT_APPLICABLE.)
 - **Rationale**: NOT_APPLICABLE would hide a Redis replication group on an
   old version.
 

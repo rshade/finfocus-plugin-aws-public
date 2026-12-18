@@ -106,20 +106,25 @@ func newSupportQuote(product, version string, at time.Time) supportQuote {
 func supportVersion(product, version string) string {
 	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
 	version, _, _ = strings.Cut(version, "-")
+	// Terraform and Pulumi document "6.x" for Redis 6: the latest 6 minor.
+	version = strings.TrimSuffix(version, ".x")
 	if product == rdsEngineAuroraMySQL {
 		version, _, _ = strings.Cut(version, ".mysql_aurora.")
-		switch {
-		case version == "1" || strings.HasPrefix(version, "1."):
-			return "5.6"
-		case version == "2" || strings.HasPrefix(version, "2."):
-			return "5.7"
-		case version == "3" || strings.HasPrefix(version, "3."):
-			return "8.0"
-		}
 	}
 	for part := range strings.SplitSeq(version, ".") {
 		if _, err := strconv.ParseUint(part, 10, 32); err != nil {
 			return ""
+		}
+	}
+	if product == rdsEngineAuroraMySQL {
+		// A legacy Aurora MySQL version names the Aurora major, not MySQL's.
+		switch major, _, _ := strings.Cut(version, "."); major {
+		case "1":
+			return "5.6"
+		case "2":
+			return "5.7"
+		case "3":
+			return "8.0"
 		}
 	}
 	return version
@@ -229,12 +234,10 @@ func auroraResourceType(resourceType string) bool {
 	return containsTypeToken(resourceType, "rds/cluster") || containsTypeToken(resourceType, "rds/clusterinstance")
 }
 
-func rdsSupportQuote(
-	resource *pbc.ResourceDescriptor, engine rdsEngine, version string, at time.Time,
-) (supportQuote, bool) {
+func rdsSupportQuote(resourceType string, engine rdsEngine, version string, at time.Time) (supportQuote, bool) {
 	product := rdsSupportProduct(engine)
 	aurora := auroraSupportProduct(product)
-	if aurora && (at.IsZero() || strings.TrimSpace(version) == "" || !auroraResourceType(resource.GetResourceType())) {
+	if aurora && (at.IsZero() || strings.TrimSpace(version) == "" || !auroraResourceType(resourceType)) {
 		var unavailable supportQuote
 		return unavailable, false
 	}
