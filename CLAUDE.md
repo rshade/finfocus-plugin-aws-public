@@ -118,6 +118,45 @@ so the method is the one the host sees. Rules:
   the `GetPluginInfo` RPC with `Internal` for a `PluginInfoProvider`. The
   package test runs the same `ValidatePluginSettings` check.
 
+### Support policy source (finfocus-spec v0.8.1+)
+
+`FINFOCUS_PLUGIN_AWS_PUBLIC_SUPPORT_POLICY` (`off` by default, `advisory`,
+`mandatory`; `pluginsettings.ParseSupportPolicy`) turns on one
+`PolicySourceService` rule, `aws-extended-support`
+(`internal/plugin/support_policy.go`). An invalid value stops either binary
+at startup. Rules:
+
+- The SDK registers `PolicySourceService` for any served value that has
+  `EvaluatePolicies`, so the method lives only on the wrappers
+  `plugin.SupportPolicySource` and `router.PolicySource`. Each `main.go` serves
+  the wrapper only when the setting is on, and the wrapper's `GetPluginInfo`
+  appends `PLUGIN_CAPABILITY_POLICY_SOURCE`. Never add `EvaluatePolicies` to
+  `AWSPublicPlugin` or the router `Plugin`, or "off" would still serve it.
+- `EvaluateSupportPolicies` is pure: it takes no prices and no region. The
+  router calls it in process (it imports `internal/plugin` for this, an owner
+  decision; no pricing data is linked) and never launches a child for it.
+- Phases come from `newSupportQuote` and `rdsSupportQuote`, never the
+  `estimate*` path. The horizon is `FINFOCUS_SUPPORT_UPGRADE_HORIZON_DAYS`,
+  and `withinSupportHorizon` is the one boundary shared with the upgrade
+  recommendations: a deadline exactly at the horizon fails.
+- NOT_APPLICABLE removes a resource from the host's compliance total, so it is
+  only for types the rule does not cover, non-AWS providers, and recognized
+  engines without extended support. A missing, Pulumi-unknown, or
+  unrecognized engine or version is an unset result, never PASS.
+- The rule reads its inputs with `policyInput` (`resourceInputs`), not
+  `pricingTags`: `pricingTags` skips an unknown attribute and falls back to a
+  tag, which would judge a stale version. In `supportVersion`, a malformed
+  Aurora MySQL version (`3.invalid`, `8.0.mysql_aurora.invalid`) maps to no
+  major, and only Redis accepts the `6.x` wildcard (the Terraform and Pulumi
+  spelling), as major 6.
+- `policyNativeTypes` maps `aws-native:rds:DbCluster`,
+  `aws-native:elasticache:CacheCluster`, and
+  `aws-native:elasticache:ReplicationGroup` to their classic types. The cost
+  RPCs refuse or decline them, but the rule reads only engine and version,
+  which those schemas carry. Without the map they were NOT_APPLICABLE, which
+  hid old clusters from compliance.
+- `support_type` and the EKS upgrade policy do not change the outcome.
+
 ### Handler status codes (finfocus-spec v0.7.5+)
 
 `pluginsdk.Server` no longer rewraps handler errors as `Internal` for
@@ -551,6 +590,7 @@ internal/
   plugin/
     plugin.go        # Implements Plugin & CostParseProvider interfaces from pluginsdk
     parse.go         # CostParseService/Parse handler (format: "cfn")
+    support_policy.go  # aws-extended-support rule and SupportPolicySource wrapper
     supports.go      # Supports() logic for resource type + region checks
     projected.go     # GetProjectedCost() logic for EC2/EBS/stubs
     pricingspec.go   # Optional GetPricingSpec() logic
@@ -562,6 +602,7 @@ internal/
   router/
     router.go        # Multi-region router and capability advertisement
     parse.go         # Direct in-process CostParseService/Parse handler
+    policy.go        # In-process PolicySourceService wrapper (setting on only)
   typeregistry/
     typeregistry.go  # SOURCE_FORMAT_TERRAFORM and SOURCE_FORMAT_CLOUDFORMATION mappings
   config/
@@ -1431,6 +1472,8 @@ generate-embeds` with "updates to go.mod needed" otherwise.
 - N/A (in-memory pricing data via `//go:embed`) (001-asg-estimator)
 - Go 1.27+ + finfocus-spec v0.7.13 (`pluginsdk`, `pbc`), zerolog (001-extended-support-pricing)
 - N/A (in-memory indexes built from `//go:embed` price lists) (001-extended-support-pricing)
+- Go 1.27+ + finfocus-spec v0.8.3 (`pluginsdk`, `sdk/go/testing`), zerolog (038-support-policy-source)
+- N/A (embedded support calendar CSV) (038-support-policy-source)
 
 - Go 1.25+ + gRPC (finfocus-spec/sdk/go/pluginsdk), zerolog (001-cache-service-type)
 - N/A (pure in-memory optimization, no persistence) (001-cache-service-type)

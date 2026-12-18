@@ -31,11 +31,6 @@ security overhead of cloud credentials.
 - **[Planned] Recommendations & Planning:**
   - [ ] #392 Opt-in cross-region cost and carbon comparison via
     region-migration recommendations [L]
-- **[Planned] Policy Source:**
-  - [ ] #538 Optional extended-support policy rule served through
-    `PolicySourceService`, off by default. Blocked until
-    rshade/finfocus-spec#707 (closed 2026-12-14) is in a finfocus-spec
-    release and the pin here moves past v0.8.0 [M]
 - **[Planned] Pricing Data Trust:**
   - [ ] #391 Pricing drift report comparing each release's pricing data with
     the previous release [L]
@@ -84,6 +79,8 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #538 `policy`: optional extended-support rule served through `PolicySourceService`. [M]
+- [x] `deps`: finfocus-spec v0.8.3. [S]
 - [x] #524 `release`: regions built in parallel jobs, published from one job. Closed 2026-12-15. [M]
 - [x] #536 `router`: concurrent cold starts install region binaries atomically. Closed 2026-12-15. [M]
 - [x] #287 `build`: `regions.yaml` is the only region list; scripts read it. Closed 2026-12-14. [M]

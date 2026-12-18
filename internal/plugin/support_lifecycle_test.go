@@ -281,3 +281,39 @@ func TestGetPricingSpecEKSVersionWithoutSKU(t *testing.T) {
 	require.NoError(t, err)
 	assert.InDelta(t, 0.10, spec.GetSpec().GetRatePerUnit(), 1e-9)
 }
+
+// TestSupportVersion verifies how an engine version becomes a calendar major.
+// Aurora MySQL's legacy 1.x, 2.x, and 3.x versions name the Aurora major and
+// map to MySQL 5.6, 5.7, and 8.0. A version with a non-numeric component maps
+// to no major, so a malformed Aurora version is never placed in a phase.
+// Only Redis accepts the "6.x" wildcard that Terraform and Pulumi document.
+func TestSupportVersion(t *testing.T) {
+	tests := []struct {
+		product, version, want string
+	}{
+		{rdsEngineAuroraMySQL, "8.0.mysql_aurora.3.05.2", "8.0"},
+		{rdsEngineAuroraMySQL, "5.7.mysql_aurora.2.11.2", "5.7"},
+		{rdsEngineAuroraMySQL, "3.04.0", "8.0"},
+		{rdsEngineAuroraMySQL, "2", "5.7"},
+		{rdsEngineAuroraMySQL, "1.22.2", "5.6"},
+		{rdsEngineAuroraMySQL, "3.invalid", ""},
+		{rdsEngineAuroraMySQL, "3.", ""},
+		{rdsEngineAuroraMySQL, "8.0.mysql_aurora.invalid", ""},
+		{supportProductEKS, "1.37.x", ""},
+		{supportProductEKS, "v1.31", "1.31"},
+		{supportProductEKS, "1.31-eks", "1.31"},
+		{supportProductEKS, "latest", ""},
+		{supportProductRedis, "6.x", "6"},
+		{supportProductRedis, "6.2.x", ""},
+		{supportProductRedis, "7.x", ""},
+		{supportProductRedis, "6.2", "6.2"},
+		{supportProductRedis, "x", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.product+"/"+tt.version, func(t *testing.T) {
+			if got := supportVersion(tt.product, tt.version); got != tt.want {
+				t.Errorf("supportVersion(%q, %q) = %q, want %q", tt.product, tt.version, got, tt.want)
+			}
+		})
+	}
+}

@@ -1109,7 +1109,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 
 	engine := resolveRDSEngine(tags)
 	engineVersion := tags[tagEngineVersion]
-	lifecycle, aurora := rdsSupportQuote(resource, engine, engineVersion, at)
+	lifecycle, aurora := rdsSupportQuote(resource.GetResourceType(), engine, engineVersion, at)
 	if aurora {
 		engine = auroraPricingEngine(engine)
 	}

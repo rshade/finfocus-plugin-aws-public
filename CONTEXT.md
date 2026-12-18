@@ -62,7 +62,10 @@ AWS credentials or network access at runtime.
 
 ## Interaction Model
 
-- **Protocol:** gRPC (implementing `finfocus.v1.CostSourceService`).
+- **Protocol:** gRPC (implementing `finfocus.v1.CostSourceService`, plus
+  `CostParseService`, and `PolicySourceService` only when
+  `FINFOCUS_PLUGIN_AWS_PUBLIC_SUPPORT_POLICY` turns the extended-support rule
+  on).
 - **Lifecycle:** Orchestrated as a subprocess by FinFocus Core.
 - **Discovery:** Announces its listening port via `stdout` (format:
   `PORT=XXXXX`).
