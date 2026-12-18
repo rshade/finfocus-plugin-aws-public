@@ -10,68 +10,75 @@ security overhead of cloud credentials.
 
 ## Immediate Focus [In Progress / Planned]
 
+- **[In Progress] GovCloud Regions:**
+  - [ ] #271 Add us-gov-west-1 (GovCloud West) region support [M]
+  - [ ] #272 Add us-gov-east-1 (GovCloud East) region support [M]
+    - Implemented together on one unpushed branch: `regions.yaml`, embeds,
+      GovCloud grid factors, Docker, router tests, size floors, and docs.
+      Remaining: rebase onto `main` (the branch still carries the
+      pre-squash #524 commits) and open the PR.
 - **[Ready] Router Hardening:**
   - [ ] #351 Re-enable strict checksum verification for region binary
     downloads [S]
-    - Unblocked: v0.1.9 `checksums.txt` is clean (66 entries, no `./`
-      prefix), and #536 ended the concurrent writes that strict checks
-      would have turned into checksum failures.
+    - Unblocked: every `checksums.txt` from v0.1.9 through v0.3.4 has 66
+      entries, none with a `./` prefix, and #536 ended the concurrent
+      writes that strict checks would have turned into checksum failures.
   - [ ] #396 Make runtime region-binary downloads visible (startup warning,
     documented `FINFOCUS_PLUGIN_OFFLINE`) and plan offline-by-default;
     depends on #351 [M]
-- **[Planned] Service Breadth Expansion:**
-  - **Route53:** Hosted zones and basic query volume estimation.
-  - **CloudFront:** Basic data transfer and request pricing (based on regional
-    estimates).
 
 ---
 
 ## Future Vision [Researching / Planned]
 
+- **[Needs Decision] Spec fields #233 left as placeholders:** #233 closed
+  #208 and #209 with two placeholders that always return false; both were
+  reopened on 2026-12-17. Decide for each: implement against finfocus-spec
+  v0.8.3, or close as won't-do.
+  - [ ] #209 Dev-mode cost profile from the request's `usage_profile` [M]
+  - [ ] #208 Topology lineage; v0.8.3 has `lineage` on the descriptor and
+    on actual-cost results, but not on projected-cost responses [M]
+  - [ ] #264 Remove the `//nolint:unused` placeholders once #208 and #209
+    are decided [S]
 - **[Planned] Recommendations & Planning:**
   - [ ] #392 Opt-in cross-region cost and carbon comparison via
     region-migration recommendations [L]
 - **[Planned] Pricing Data Trust:**
   - [ ] #391 Pricing drift report comparing each release's pricing data with
-    the previous release [L]
-- **[Researching] Memory Optimization:** Implementing lazy-loading or
-  memory-mapped access for embedded JSON files to reduce the runtime memory
-  footprint without moving to an external database (#84) [L]
-- **[Planned] Service Depth (Phase 2):**
-  - **EBS Depth:** Adding IOPS and Throughput pricing for `gp3`, `io1`, and
-    `io2`.
+    the previous release, built on the matrix release workflow [L]
+- **[Planned] Memory & Startup:**
+  - [ ] #84 Reduce parsing memory with lazy loading or memory-mapped access,
+    no external database; measure a baseline first [L]
+  - [ ] #182 Track parsing memory and allocations in CI [M]
+  - [ ] #83 Make pricing client initialization table-driven [M]
+  - [ ] #265 Profile `traceLogger` allocations before changing it [S]
+- **[Planned] Docker Image:**
+  - [ ] #259 Derive the image's region and port lists from `regions.yaml`;
+    they have already drifted (the metrics aggregator scrapes 8001-8012
+    while 10 regions run) [S]
+  - [ ] #260 Make the metrics aggregation failure threshold configurable [S]
+- **[Planned] Capability Reporting:**
+  - [ ] #258 `Supports` advertises SDK-inferred capabilities (including the
+    `BUDGETS` and `DISMISS_RECOMMENDATIONS` stubs) that `GetPluginInfo`
+    leaves out; per-resource capabilities are optional [M]
+- **[Planned] Testing & Quality:**
+  - [ ] #216 Pulumi YAML fixture runner for end-to-end tests [L]
+  - [ ] #174 Optional grpcurl smoke test over gRPC reflection [M]
+  - [ ] #185 Binary size limit in PR CI; needs a 250 MB or 300 MB
+    decision [S]
+  - [ ] #129 Build integration test binaries into `t.TempDir()` [S]
+- **[Planned] Service Breadth:** Route53 (hosted zones and query volume) and
+  CloudFront (data transfer and requests from regional estimates).
+- **[Planned] Service Depth (Phase 2):** EBS IOPS and throughput pricing for
+  `gp3`, `io1`, and `io2`.
+- **[Planned] Forecasting Intelligence:** `GrowthType` hints for
+  accumulation-based resources not yet covered (ECR, Backup).
 - **[Researching] Cross-Service Recommendations:** Static lookup logic to
   suggest move-to-managed alternatives (e.g., self-managed DB on EC2 -> RDS)
   based on Resource Tags.
-- **[Planned] Additional Regions:** Expansion to include GovCloud
-  (us-gov-west-1, us-gov-east-1) and specialized regions (Beijing/Ningxia,
-  EU-North-1) as public pricing data parity allows. Infrastructure exists but
-  regions.yaml catalog incomplete (#271, #272) [M]
-- **[Planned] Forecasting Intelligence:**
-  - **Growth Hints:** Implement logic to return `GrowthType` (Linear) for
-    accumulation-based resources (S3, ECR, Backup) to support Core forecasting.
-- **[Planned] Topology Awareness:**
-  - **Lineage Metadata:** Populate `ParentResourceID` for dependent resources
-    (e.g., EBS Volumes attached to Instances, NAT Gateways attached to VPCs) to
-    support "Blast Radius" visualization.
-- **[Planned] Capability Discovery Enhancements:**
-  - **Dual-Layer Discovery:** Service-level and resource-level capability
-    introspection for richer client integration (#258) [L]
-- **[Planned] Testing & Quality:**
-  - **E2E Integration Tests:** Pulumi YAML fixture-based end-to-end
-    tests (#216) [L]
-  - **Memory Profiling:** CI memory usage tracking for parsing (#182) [M]
-  - **Pricing Metadata Validation:** Cross-service consistency checks
-    (#181) [M]
-  - **gRPCurl Integration Tests:** Pricing verification via gRPCurl (#174) [M]
-  - **Pricing Client Refactor:** Better maintainability for initialization
-    (#83) [M]
-- **[Planned] Small Improvements:**
-  - Test cleanup: #185, #129 [S]
-  - Perf: traceLogger optimization (#265) [S]
-  - Refactor: nolint conditionals (#264), port dedup (#259) [S]
-  - Docker: configurable metrics threshold (#260) [S]
-  - CloudWatch validation warnings (#212) [S]
+- **[Researching] Additional Regions:** Specialized regions (Beijing/Ningxia,
+  eu-north-1) as public pricing data parity allows. GovCloud is in Immediate
+  Focus.
 
 ---
 
@@ -79,10 +86,11 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
-- [x] #538 `policy`: optional extended-support rule served through `PolicySourceService`. [M]
+- [x] #538 `policy`: optional extended-support rule served through `PolicySourceService`. Closed 2026-12-17. [M]
 - [x] `deps`: finfocus-spec v0.8.3. [S]
-- [x] #524 `release`: regions built in parallel jobs, published from one job. Closed 2026-12-15. [M]
-- [x] #536 `router`: concurrent cold starts install region binaries atomically. Closed 2026-12-15. [M]
+- [x] #524 `release`: regions built in parallel jobs, published from one job. Closed 2026-12-17. [M]
+- [x] #536 `router`: concurrent cold starts install region binaries atomically. Closed 2026-12-17. [M]
+- [x] #212 `pricing`: CloudWatch missing-field warnings (shipped in #210). Closed 2026-12-17. [S]
 - [x] #287 `build`: `regions.yaml` is the only region list; scripts read it. Closed 2026-12-14. [M]
 - [x] `plugin`: `aws-native:` type tokens priced through their `aws:` twins. [M]
 - [x] `plugin`: each service claims only the resource types its estimator prices. [M]
@@ -161,8 +169,6 @@ security overhead of cloud credentials.
 - [x] #244 `docker`: multi-region Docker image with all regions. Closed 2026-01-16. [L]
 - [x] #243 `config`: CORS configuration via environment variables. Closed 2026-01-14. [S]
 - [x] #239 `repo`: renamed to finfocus-plugin-aws-public. Closed 2026-01-13. [M]
-- [x] #209 `plugin`: dev mode usage-profile heuristics. Closed 2026-01-12. [M]
-- [x] #208 `plugin`: resource topology lineage linking. Closed 2026-01-12. [M]
 - [x] #207 `plugin`: storage growth-type heuristics. Closed 2026-01-12. [S]
 - [x] #228 `pricing`: go-json parsing for faster initialization. Closed 2026-01-04. [M]
 - [x] #176 `pricing`: pre-allocated pricing index map capacity. Closed 2026-01-04. [S]
@@ -206,7 +212,9 @@ security overhead of cloud credentials.
 
 1. **Statelessness:** No local databases or historical trend storage. Data
    "intelligence" (comparisons) belongs in FinFocus Core.
-2. **Air-Gapped:** Zero runtime network calls. All estimates derived from
-   build-time snapshots.
+2. **Air-Gapped:** Region binaries make zero runtime network calls; all
+   estimates come from build-time snapshots. The router's one exception,
+   downloading a missing region binary from this project's releases, is
+   defined in CONTEXT.md rule 1 and disabled by `FINFOCUS_PLUGIN_OFFLINE`.
 3. **Static Logic:** Recommendations are based on static mappings and SKU
    attributes, never on live monitoring or external telemetry.

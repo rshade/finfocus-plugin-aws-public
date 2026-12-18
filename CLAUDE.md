@@ -343,29 +343,24 @@ merged with `defaults_applied` and `estimate_quality` and do not replace them.
   - `GROWTH_TYPE_UNSPECIFIED`: Default if field unavailable
 - **Implementation:** Static service classification map in `internal/plugin/classification.go`
 
-#### Dev Mode Cost Reduction (Future)
+#### Dev mode and topology linking (not implemented)
 
-- **Input Field:** `usage_profile` (UsageProfile enum) in ResourceDescriptor
-- **Purpose:** Apply realistic cost estimates for dev/test environments (160 hrs/month vs 730 hrs)
-- **Affected Services:** Time-based services (EC2, EKS, ELB, NAT Gateway, ElastiCache, RDS)
-- **Cost Reduction:** ~22% reduction (160/730 hours) when `USAGE_PROFILE_DEVELOPMENT`
-- **Billing Detail:** Appends "(dev profile)" to billing_detail
-- **Implementation:** Feature detection with `hasUsageProfile()` and `applyDevMode()`
+Neither feature exists. #233 closed #208 and #209 with two placeholders,
+`hasUsageProfile` and `hasLineage` in `internal/plugin/enrichment.go`, which
+always return false; both issues were reopened on 2026-12-17. There is no
+`applyDevMode` or `extractLineage`, and no estimate reads either field.
 
-#### Topology Linking (Future)
-
-- **Field:** `lineage` (CostAllocationLineage message)
-- **Purpose:** Identify parent/child resource relationships for Blast Radius visualization
-- **Parent Tag Extraction:** Priority order (instance_id > cluster_name > vpc_id > subnet_id)
-- **Supported Relationships:**
-  - `attached_to`: EBS volumes attached to EC2 instances
-  - `within`: RDS/ElastiCache/NAT Gateway within VPC
-  - `managed_by`: Reserved for future use
-- **Implementation:** Tag-based parent extraction in `extractLineage()`
+- **Dev mode (#209):** finfocus-spec v0.8.3 carries `usage_profile` on
+  `GetProjectedCostRequest` and `GetRecommendationsRequest`, not on
+  `ResourceDescriptor`, which is what `hasUsageProfile` takes.
+- **Topology (#208):** `lineage` is a `LineageNode` the host sets on
+  `ResourceDescriptor`, and `ActualCostResult` carries one.
+  `GetProjectedCostResponse` has no lineage field, so the plugin cannot attach
+  lineage to a projected estimate.
+- #264 removes the placeholders once #208 and #209 are decided.
 
 #### Implementation Patterns
 
-- **Feature Detection:** Runtime type assertion to check proto field availability
 - **Thread Safety:** Read-only constant maps, no shared mutable state
 - **Backward Compatibility:** Optional fields default to zero values when unavailable
 - **Logging:** Structured zerolog INFO messages when metadata is applied
