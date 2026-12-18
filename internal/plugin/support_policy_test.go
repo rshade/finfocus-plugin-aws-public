@@ -329,6 +329,10 @@ func TestEvaluateSupportPolicies_Unknown(t *testing.T) {
 		{"aurora mysql version malformed", policyResource("aws:rds/cluster:Cluster", map[string]string{
 			"engine": "aurora-mysql", "engineVersion": "3.invalid",
 		})},
+		{"aurora mysql version suffix malformed", policyResource("aws:rds/cluster:Cluster", map[string]string{
+			"engine": "aurora-mysql", "engineVersion": "8.0.mysql_aurora.invalid",
+		})},
+		{"eks version wildcard", policyResource(policyTypeEKS, map[string]string{"version": "1.37.x"})},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -106,15 +106,20 @@ func newSupportQuote(product, version string, at time.Time) supportQuote {
 func supportVersion(product, version string) string {
 	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
 	version, _, _ = strings.Cut(version, "-")
-	// Terraform and Pulumi document "6.x" for Redis 6: the latest 6 minor.
-	version = strings.TrimSuffix(version, ".x")
-	if product == rdsEngineAuroraMySQL {
-		version, _, _ = strings.Cut(version, ".mysql_aurora.")
+	if product == supportProductRedis {
+		// Terraform and Pulumi document "6.x" for Redis 6: the latest 6 minor.
+		version = strings.TrimSuffix(version, ".x")
 	}
-	for part := range strings.SplitSeq(version, ".") {
-		if _, err := strconv.ParseUint(part, 10, 32); err != nil {
+	if product == rdsEngineAuroraMySQL {
+		var aurora string
+		var found bool
+		version, aurora, found = strings.Cut(version, ".mysql_aurora.")
+		if found && !numericVersion(aurora) {
 			return ""
 		}
+	}
+	if !numericVersion(version) {
+		return ""
 	}
 	if product == rdsEngineAuroraMySQL {
 		// A legacy Aurora MySQL version names the Aurora major, not MySQL's.
@@ -128,6 +133,17 @@ func supportVersion(product, version string) string {
 		}
 	}
 	return version
+}
+
+// numericVersion reports whether every dot-separated component of version is
+// a whole number.
+func numericVersion(version string) bool {
+	for part := range strings.SplitSeq(version, ".") {
+		if _, err := strconv.ParseUint(part, 10, 32); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (s supportSchedule) windows() []*pbc.SupportPhaseWindow {

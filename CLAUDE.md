@@ -146,8 +146,9 @@ at startup. Rules:
 - The rule reads its inputs with `policyInput` (`resourceInputs`), not
   `pricingTags`: `pricingTags` skips an unknown attribute and falls back to a
   tag, which would judge a stale version. In `supportVersion`, a malformed
-  Aurora MySQL version (`3.invalid`) maps to no major, and Redis `6.x` (the
-  Terraform and Pulumi spelling) maps to major 6.
+  Aurora MySQL version (`3.invalid`, `8.0.mysql_aurora.invalid`) maps to no
+  major, and only Redis accepts the `6.x` wildcard (the Terraform and Pulumi
+  spelling), as major 6.
 - `policyNativeTypes` maps `aws-native:rds:DbCluster`,
   `aws-native:elasticache:CacheCluster`, and
   `aws-native:elasticache:ReplicationGroup` to their classic types. The cost

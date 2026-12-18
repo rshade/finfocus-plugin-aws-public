@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/rshade/finfocus-spec/sdk/go/pluginsdk"
@@ -98,5 +100,51 @@ func assertServedPolicy(t *testing.T, served pluginsdk.Plugin, severity pbc.Poli
 	outcome := outcomes[0]
 	if outcome.GetRuleId() != plugin.SupportPolicyRuleID || outcome.GetSeverity() != severity {
 		t.Fatalf("outcome = %v, want rule %s with severity %v", outcome, plugin.SupportPolicyRuleID, severity)
+	}
+}
+
+// TestWithSupportPolicy_Horizon verifies that the served rule uses
+// FINFOCUS_SUPPORT_UPGRADE_HORIZON_DAYS. RDS MySQL 9.7 stays in standard
+// support until 2031-08-01, so the default 90-day horizon passes it, while a
+// 36500-day horizon fails it and names that horizon in the message.
+func TestWithSupportPolicy_Horizon(t *testing.T) {
+	standardEnd := time.Date(2031, time.August, 1, 0, 0, 0, 0, time.UTC)
+	if !time.Now().Before(standardEnd) {
+		t.Skip("RDS MySQL 9.7 left standard support; pick a newer calendar version")
+	}
+	t.Setenv(pluginsettings.SupportPolicyEnv, "advisory")
+	t.Setenv(pluginsettings.SupportUpgradeHorizonEnv, "36500")
+	logger := zerolog.Nop()
+	pricingClient, err := pricing.NewClient(logger)
+	if err != nil {
+		t.Fatalf("pricing.NewClient: %v", err)
+	}
+	// The region plugin reads the horizon when it is constructed.
+	served, err := withSupportPolicy(plugin.NewAWSPublicPlugin("us-east-1", "test", pricingClient, logger), logger)
+	if err != nil {
+		t.Fatalf("withSupportPolicy: %v", err)
+	}
+	provider, ok := served.(pluginsdk.PolicySourceProvider)
+	if !ok {
+		t.Fatalf("served %T is not a policy source", served)
+	}
+	resp, err := provider.EvaluatePolicies(context.Background(), &pbc.EvaluatePoliciesRequest{
+		Resources: []*pbc.ResourceDescriptor{{
+			Provider:     "aws",
+			ResourceType: "aws:rds/instance:Instance",
+			Region:       "us-east-1",
+			Tags:         map[string]string{"engine": "mysql", "engineVersion": "9.7.0"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("EvaluatePolicies: %v", err)
+	}
+	outcomes := resp.GetResults()[0].GetEvaluation().GetOutcomes()
+	if len(outcomes) != 1 {
+		t.Fatalf("RDS MySQL 9.7 got %d outcomes, want 1", len(outcomes))
+	}
+	if outcomes[0].GetOutcome() != pbc.PolicyOutcome_POLICY_OUTCOME_FAIL ||
+		!strings.Contains(outcomes[0].GetMessage(), "36500-day") {
+		t.Fatalf("outcome = %v, want FAIL within the 36500-day horizon", outcomes[0])
 	}
 }
