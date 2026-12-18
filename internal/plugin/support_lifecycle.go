@@ -106,9 +106,9 @@ func newSupportQuote(product, version string, at time.Time) supportQuote {
 func supportVersion(product, version string) string {
 	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
 	version, _, _ = strings.Cut(version, "-")
-	if product == supportProductRedis {
+	if product == supportProductRedis && version == "6.x" {
 		// Terraform and Pulumi document "6.x" for Redis 6: the latest 6 minor.
-		version = strings.TrimSuffix(version, ".x")
+		version = "6"
 	}
 	if product == rdsEngineAuroraMySQL {
 		var aurora string

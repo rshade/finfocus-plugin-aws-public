@@ -304,6 +304,8 @@ func TestSupportVersion(t *testing.T) {
 		{supportProductEKS, "1.31-eks", "1.31"},
 		{supportProductEKS, "latest", ""},
 		{supportProductRedis, "6.x", "6"},
+		{supportProductRedis, "6.2.x", ""},
+		{supportProductRedis, "7.x", ""},
 		{supportProductRedis, "6.2", "6.2"},
 		{supportProductRedis, "x", ""},
 	}
