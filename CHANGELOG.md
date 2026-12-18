@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.5](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.4...v0.3.5) (2026-12-18)
+
+
+### Documentation
+
+* **roadmap:** rebuild the roadmap after the 2026-12-18 issue triage ([#557](https://github.com/rshade/finfocus-plugin-aws-public/issues/557)) ([bfcb1c4](https://github.com/rshade/finfocus-plugin-aws-public/commit/bfcb1c48d67d62044eaea195af41ca653df47a76))
+
 ## [0.3.4](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.3...v0.3.4) (2026-12-18)
 
 
