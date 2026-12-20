@@ -276,7 +276,19 @@ func lifecycleSKUOptional(service string, resource *pbc.ResourceDescriptor) bool
 	}
 	switch service {
 	case serviceEKS:
-		return strings.TrimSpace(pricingTags(resource)[tagEngineVersion]) != ""
+		// Missing and unknown versions use standard pricing. Explicit blanks still require a SKU.
+		in := newResourceInputs(resource)
+		keys := aliasLookupKeys(service)[tagEngineVersion]
+		if version, ok := knownString(in, keys); ok {
+			return strings.TrimSpace(version) != ""
+		}
+		// knownString skips empty attributes so a tag can supply the version.
+		for _, key := range keys {
+			if attr := in.attrs.GetFields()[key]; attr != nil && attr.GetStringValue() == "" {
+				return false
+			}
+		}
+		return true
 	case serviceRDS:
 		if !auroraResourceType(resource.GetResourceType()) {
 			return false

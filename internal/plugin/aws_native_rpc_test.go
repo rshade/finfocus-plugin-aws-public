@@ -147,3 +147,25 @@ func TestAWSNativeTokens_EveryRPCRefusesUnsupported(t *testing.T) {
 		})
 	}
 }
+
+// TestAWSNativeEKSWithoutVersion removes optional inputs from both copies
+// of the preview data so neither attributes nor tags supply a version.
+func TestAWSNativeEKSWithoutVersion(t *testing.T) {
+	p := newAWSNativeHeuristicPlugin()
+	d := loadAllAWSNativeFixtureDescriptors(t)["aws-native:eks:Cluster"]
+	require.NotNil(t, d)
+	for _, key := range []string{"version", "upgradePolicy", "upgradePolicy.supportType"} {
+		delete(d.GetAttributes().GetFields(), key)
+		delete(d.GetTags(), key)
+	}
+	require.Empty(t, d.GetSku())
+	for _, token := range []string{"aws-native:eks:Cluster", "aws:eks/cluster:Cluster"} {
+		t.Run(token, func(t *testing.T) {
+			d.ResourceType = token
+			cost, err := p.GetProjectedCost(t.Context(), &pbc.GetProjectedCostRequest{Resource: d})
+			require.NoError(t, err)
+			assert.InDelta(t, 73.0, cost.GetCostPerMonth(), 1e-9)
+			assert.Nil(t, cost.GetSupportLifecycle())
+		})
+	}
+}
