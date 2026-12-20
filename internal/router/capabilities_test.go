@@ -14,6 +14,7 @@ import (
 	"github.com/rshade/finfocus-plugin-aws-public/internal/plugin"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginserver"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pricing"
+	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
 )
 
 type supportsChild struct {
@@ -53,6 +54,11 @@ func TestServedCapabilities(t *testing.T) {
 			info, err := server.GetPluginInfo(t.Context(), &pbc.GetPluginInfoRequest{})
 			require.NoError(t, err)
 			require.ElementsMatch(t, info.GetCapabilities(), cfg.PluginInfo.Capabilities)
+			require.Implements(t, (*pluginsdk.CostParseProvider)(nil), cfg.Plugin)
+			require.Contains(t, cfg.PluginInfo.Capabilities, pbc.PluginCapability_PLUGIN_CAPABILITY_COST_PARSE)
+			limits, err := pluginsdk.ParseParseLimits(cfg.PluginInfo.Metadata)
+			require.NoError(t, err)
+			require.Equal(t, cfnparse.Limits(), limits)
 			_, policy := served.(pluginsdk.PolicySourceProvider)
 			hasPolicy := slices.Contains(info.GetCapabilities(), pbc.PluginCapability_PLUGIN_CAPABILITY_POLICY_SOURCE)
 			require.Equal(t, policy, hasPolicy)
