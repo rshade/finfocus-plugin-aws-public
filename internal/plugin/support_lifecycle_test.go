@@ -317,3 +317,22 @@ func TestSupportVersion(t *testing.T) {
 		})
 	}
 }
+
+// TestEKSEmptyVersionRequiresSKU checks both spellings in each input source.
+func TestEKSEmptyVersionRequiresSKU(t *testing.T) {
+	p := newAWSNativeHeuristicPlugin()
+	for _, key := range []string{"version", tagEngineVersion} {
+		attrs, err := structpb.NewStruct(map[string]any{key: ""})
+		require.NoError(t, err)
+		for source, d := range map[string]*pbc.ResourceDescriptor{
+			"tags":       {Tags: map[string]string{key: ""}},
+			"attributes": {Attributes: attrs},
+		} {
+			t.Run(source+"/"+key, func(t *testing.T) {
+				d.Provider, d.ResourceType, d.Region = "aws", "aws-native:eks:Cluster", "us-east-1"
+				_, err := p.GetProjectedCost(t.Context(), &pbc.GetProjectedCostRequest{Resource: d})
+				requireInvalidResource(t, err, "resource.sku is required (use mapping helpers)")
+			})
+		}
+	}
+}
