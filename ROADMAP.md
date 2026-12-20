@@ -82,6 +82,7 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #562 `plugin`: show defaulted ECS Fargate inputs in the billing detail. [S]
 - [x] #258 `capabilities`: keep `Supports` in sync with `GetPluginInfo` for both binaries. [M]
 - [x] #559 `plugin`: price EKS clusters without a version or SKU at the standard rate. [S]
 - [x] #538 `policy`: optional extended-support rule served through `PolicySourceService`. Closed 2026-12-17. [M]

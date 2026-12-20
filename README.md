@@ -234,6 +234,12 @@ Each region has its own binary to minimize size and ensure accurate pricing:
   of the same engine, edition, and license model. They skip Aurora, and skip a class whose SQL Server license rate is
   missing.
 
+**ECS Fargate services**
+
+The billing detail lists which inputs used defaults. If the service omits CPU,
+memory, or task count, the estimate uses 0.25 vCPU, 0.5 GiB, or one task,
+respectively. The plugin cannot read CPU or memory from a linked task definition.
+
 **Support lifecycle for RDS, Aurora, ElastiCache, and EKS**
 
 For a version covered by the embedded AWS calendar, `GetProjectedCost` and
