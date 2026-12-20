@@ -276,7 +276,9 @@ func lifecycleSKUOptional(service string, resource *pbc.ResourceDescriptor) bool
 	}
 	switch service {
 	case serviceEKS:
-		return strings.TrimSpace(pricingTags(resource)[tagEngineVersion]) != ""
+		// An omitted version uses standard pricing. An explicitly blank version still requires a SKU.
+		version, present := pricingTags(resource)[tagEngineVersion]
+		return !present || strings.TrimSpace(version) != ""
 	case serviceRDS:
 		if !auroraResourceType(resource.GetResourceType()) {
 			return false

@@ -86,6 +86,7 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #559 `plugin`: price EKS clusters without a version or SKU at the standard rate. [S]
 - [x] #538 `policy`: optional extended-support rule served through `PolicySourceService`. Closed 2026-12-17. [M]
 - [x] `deps`: finfocus-spec v0.8.3. [S]
 - [x] #524 `release`: regions built in parallel jobs, published from one job. Closed 2026-12-17. [M]

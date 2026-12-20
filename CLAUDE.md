@@ -737,6 +737,7 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
   `aws:eks/clusterPolicy:ClusterPolicy` stays unsupported.
 - The `cluster-extended` SKU and `support_type` (`supportType`) explicitly
   select pricing. The ordinary `cluster` SKU allows calendar-based pricing.
+  Classic and native clusters can omit both SKU and version for standard pricing.
 - With a covered Kubernetes `version`, the calendar selects the pricing tier
   when there is no explicit override. `upgradePolicy` (`upgrade_policy`) is
   separate. `STANDARD` selects standard pricing, and `EXTENDED` lets the
