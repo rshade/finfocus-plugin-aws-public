@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.5](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.4...v0.3.5) (2026-12-20)
+
+
+### Bug Fixes
+
+* **capabilities:** use served plugin metadata for Supports ([#564](https://github.com/rshade/finfocus-plugin-aws-public/issues/564)) ([dec6483](https://github.com/rshade/finfocus-plugin-aws-public/commit/dec648395dc5c97c64a2ee93200c2862bd3fcb8f))
+* **plugin:** mark actual cost results as estimated ([#560](https://github.com/rshade/finfocus-plugin-aws-public/issues/560)) ([5b82fe6](https://github.com/rshade/finfocus-plugin-aws-public/commit/5b82fe6a0e73a1861a62a45215b5e207b7e47020))
+* **plugin:** price EKS clusters without a version or SKU ([#563](https://github.com/rshade/finfocus-plugin-aws-public/issues/563)) ([9e93556](https://github.com/rshade/finfocus-plugin-aws-public/commit/9e935564b6b2ec8606b467bcf441aad572a50fb6))
+* **plugin:** show defaulted ECS Fargate inputs in billing detail ([#565](https://github.com/rshade/finfocus-plugin-aws-public/issues/565)) ([0f22395](https://github.com/rshade/finfocus-plugin-aws-public/commit/0f223956f20f47868c7eaa51251dcdf681f71722)), closes [#562](https://github.com/rshade/finfocus-plugin-aws-public/issues/562)
+
+
+### Documentation
+
+* **roadmap:** rebuild the roadmap after the 2026-12-18 issue triage ([#557](https://github.com/rshade/finfocus-plugin-aws-public/issues/557)) ([bfcb1c4](https://github.com/rshade/finfocus-plugin-aws-public/commit/bfcb1c48d67d62044eaea195af41ca653df47a76))
+
 ## [0.3.4](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.3...v0.3.4) (2026-12-18)
 
 
