@@ -997,6 +997,7 @@ descriptor tags only.
   `aws_ecs_service`, `aws_ecs_task_definition`, `aws_ecs_cluster`.
 - `sku`: not used (optional). Inputs are read from attributes, then tags, in
   snake_case or camelCase; `internal/plugin/fargate_attrs.go` has the parser.
+  The billing detail names each defaulted field among CPU, memory, and task count.
   - `cpu`: CPU units ("256") or vCPU ("0.25 vCPU"); a bare value above 16 is
     CPU units. Default 0.25, recorded in `defaults_applied`.
   - `memory`: MiB ("512") or GiB ("2GB"). Default 0.5 GiB, recorded.

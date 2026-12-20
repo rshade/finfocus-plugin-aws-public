@@ -416,3 +416,26 @@ func TestECSARNRouting(t *testing.T) {
 		}
 	}
 }
+
+func TestECSFargateBillingDefaults(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		tags map[string]string
+		want string
+	}{
+		{"CPU", map[string]string{"memory": "512", "desiredCount": "1"}, "CPU"},
+		{"memory", map[string]string{"cpu": "256", "desiredCount": "1"}, "memory"},
+		{"count", map[string]string{"cpu": "256", "memory": "512"}, "task count"},
+		{"task definition", map[string]string{"desiredCount": "2"}, "CPU, memory"},
+		{"all missing", nil, "CPU, memory, task count"},
+		{"explicit defaults", map[string]string{"cpu": "256", "memory": "512", "desiredCount": "1"}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			detail := projectedECS(t, ecsService(tt.tags)).GetBillingDetail()
+			_, got, _ := strings.Cut(detail, " (defaulted: ")
+			if strings.TrimSuffix(got, ")") != tt.want {
+				t.Errorf("billing detail %q, want defaulted fields %q", detail, tt.want)
+			}
+		})
+	}
+}

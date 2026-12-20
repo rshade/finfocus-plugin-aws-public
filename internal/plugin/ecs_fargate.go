@@ -137,6 +137,8 @@ func (p *AWSPublicPlugin) estimateECSFargate(
 		detail += " (Fargate Spot not priced; on-demand rate shown)"
 	}
 
+	detail += fargateDefaultsNote(dt)
+
 	p.traceLogger(traceID, "GetProjectedCost").Debug().
 		Float64("vcpu", attrs.VCPU).
 		Float64("memory_gib", attrs.MemoryGiB).
@@ -201,4 +203,22 @@ func (p *AWSPublicPlugin) fargatePricingSpec(resource *pbc.ResourceDescriptor) *
 		"Cost = per-task hourly rate x desired_count x 730",
 	}
 	return spec
+}
+
+func fargateDefaultsNote(dt *DefaultsTracker) string {
+	var fields []string
+	for _, d := range dt.defaults {
+		switch d.name {
+		case "cpu":
+			fields = append(fields, "CPU")
+		case "memory":
+			fields = append(fields, "memory")
+		case "desired_count":
+			fields = append(fields, "task count")
+		}
+	}
+	if len(fields) == 0 {
+		return ""
+	}
+	return " (defaulted: " + strings.Join(fields, ", ") + ")"
 }
