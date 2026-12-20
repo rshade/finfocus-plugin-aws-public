@@ -336,3 +336,15 @@ func TestEKSEmptyVersionRequiresSKU(t *testing.T) {
 		}
 	}
 }
+
+// TestEKSUnknownVersionUsesStandardPricing covers a pending Pulumi output.
+func TestEKSUnknownVersionUsesStandardPricing(t *testing.T) {
+	p := newAWSNativeHeuristicPlugin()
+	attrs, err := structpb.NewStruct(map[string]any{"version": pulumiUnknownValue})
+	require.NoError(t, err)
+	cost, err := p.GetProjectedCost(t.Context(), &pbc.GetProjectedCostRequest{Resource: &pbc.ResourceDescriptor{
+		Provider: "aws", ResourceType: "aws-native:eks:Cluster", Region: "us-east-1", Attributes: attrs,
+	}})
+	require.NoError(t, err)
+	assert.InDelta(t, 73.0, cost.GetCostPerMonth(), 1e-9)
+}

@@ -276,14 +276,15 @@ func lifecycleSKUOptional(service string, resource *pbc.ResourceDescriptor) bool
 	}
 	switch service {
 	case serviceEKS:
-		// An omitted version uses standard pricing. An explicitly blank version still requires a SKU.
-		if strings.TrimSpace(pricingTags(resource)[tagEngineVersion]) != "" {
-			return true
-		}
-		// Empty aliases and attributes are skipped during normalization.
+		// Missing and unknown versions use standard pricing. Explicit blanks still require a SKU.
 		in := newResourceInputs(resource)
-		for _, key := range aliasLookupKeys(service)[tagEngineVersion] {
-			if _, ok := in.tags[key]; ok || in.attrs.GetFields()[key] != nil {
+		keys := aliasLookupKeys(service)[tagEngineVersion]
+		if version, ok := knownString(in, keys); ok {
+			return strings.TrimSpace(version) != ""
+		}
+		// knownString skips empty attributes so a tag can supply the version.
+		for _, key := range keys {
+			if attr := in.attrs.GetFields()[key]; attr != nil && attr.GetStringValue() == "" {
 				return false
 			}
 		}
