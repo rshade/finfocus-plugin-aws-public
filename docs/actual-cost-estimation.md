@@ -14,6 +14,9 @@ Where:
 - `projected_hourly_rate` = Monthly projected cost / 730 hours
 - `hours_running` = Time between resource creation timestamp and query end time
 
+Every result is marked `COST_PROVENANCE_ESTIMATED`, so the host can tell this
+estimate from billing data.
+
 ## Pricing inputs
 
 A `resource` descriptor on the actual-cost request supplies the type, SKU,

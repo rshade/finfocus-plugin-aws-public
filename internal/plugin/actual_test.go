@@ -479,6 +479,46 @@ func TestGetActualCostEC2(t *testing.T) {
 	}
 }
 
+// TestGetActualCost_MarksResultsEstimated verifies that a list-price result is
+// never left for the host to mistake for a bill.
+func TestGetActualCost_MarksResultsEstimated(t *testing.T) {
+	plugin := newTestPluginForActual()
+	from := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name     string
+		service  string
+		sku      string
+		wantZero bool
+	}{
+		{name: "priced resource", service: "ec2", sku: "t3.micro"},
+		{name: "zero-cost resource", service: "vpc", wantZero: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := plugin.GetActualCost(context.Background(), &pbc.GetActualCostRequest{
+				ResourceId: makeResourceJSON("aws", tt.service, tt.sku, "us-east-1", nil),
+				Start:      timestamppb.New(from),
+				End:        timestamppb.New(from.Add(24 * time.Hour)),
+			})
+			if err != nil {
+				t.Fatalf("GetActualCost() unexpected error: %v", err)
+			}
+			if len(resp.GetResults()) != 1 {
+				t.Fatalf("GetActualCost() returned %d results, want 1", len(resp.GetResults()))
+			}
+			result := resp.GetResults()[0]
+			if gotZero := result.GetCost() == 0; gotZero != tt.wantZero {
+				t.Errorf("cost = %v, want zero: %v", result.GetCost(), tt.wantZero)
+			}
+			if got := result.GetProvenance(); got != pbc.CostProvenance_COST_PROVENANCE_ESTIMATED {
+				t.Errorf("provenance = %v, want COST_PROVENANCE_ESTIMATED", got)
+			}
+		})
+	}
+}
+
 // TestGetActualCostEC2_PulumiFormat tests actual cost calculation for EC2 instances
 // using Pulumi resource type format.
 func TestGetActualCostEC2_PulumiFormat(t *testing.T) {
