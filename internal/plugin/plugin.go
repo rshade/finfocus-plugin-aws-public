@@ -427,9 +427,10 @@ func (p *AWSPublicPlugin) GetActualCost( //nolint:funlen
 
 		return &pbc.GetActualCostResponse{
 			Results: []*pbc.ActualCostResult{{
-				Timestamp: req.GetStart(),
-				Cost:      0,
-				Source:    source,
+				Timestamp:  req.GetStart(),
+				Cost:       0,
+				Source:     source,
+				Provenance: pbc.CostProvenance_COST_PROVENANCE_ESTIMATED,
 				// FOCUS 1.2 record for FinOps reporting
 				FocusRecord: buildFocusRecord(
 					serviceType,
@@ -506,6 +507,7 @@ func (p *AWSPublicPlugin) GetActualCost( //nolint:funlen
 			UsageAmount: runtimeHours,
 			UsageUnit:   "hours",
 			Source:      fullSource,
+			Provenance:  pbc.CostProvenance_COST_PROVENANCE_ESTIMATED,
 			// FOCUS 1.2 record for FinOps reporting
 			FocusRecord: buildFocusRecord(
 				serviceType,

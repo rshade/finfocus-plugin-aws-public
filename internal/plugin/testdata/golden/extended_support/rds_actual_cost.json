@@ -26,7 +26,8 @@
         "list_cost": 70.72,
         "effective_cost": 70.72,
         "service_provider_name": "AWS"
-      }
+      },
+      "provenance": "COST_PROVENANCE_ESTIMATED"
     }
   ]
 }
