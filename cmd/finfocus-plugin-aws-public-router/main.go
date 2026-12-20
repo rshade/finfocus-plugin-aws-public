@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"flag"
-	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -16,9 +15,9 @@ import (
 
 	"github.com/rshade/finfocus-plugin-aws-public/internal/plugin"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginid"
+	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginserver"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginsettings"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/router"
-	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
 )
 
 // version is the plugin version, set at build time via ldflags.
@@ -114,23 +113,11 @@ func run() error {
 		return err
 	}
 
-	routerMeta := map[string]string{
-		"type": "multi-region-router",
+	config, err := pluginserver.Config(ctx, served)
+	if err != nil {
+		return err
 	}
-	maps.Copy(routerMeta, cfnparse.ParseMetadata())
-
-	config := pluginsdk.ServeConfig{
-		Plugin: served,
-		Port:   port,
-		PluginInfo: &pluginsdk.PluginInfo{
-			Name:        pluginid.Name,
-			Version:     version,
-			SpecVersion: pluginsdk.SpecVersion,
-			Providers:   []string{"aws"},
-			Metadata:    routerMeta,
-			Settings:    pluginsettings.Router(),
-		},
-	}
+	config.Port = port
 
 	if webConfig.Enabled {
 		config.Web = webConfig
@@ -152,7 +139,7 @@ func run() error {
 // the rule in process, with the FINFOCUS_SUPPORT_UPGRADE_HORIZON_DAYS horizon.
 // An invalid value is logged and returned, so startup fails instead of a typo
 // silently turning the rule off.
-func withSupportPolicy(routerPlugin *router.Plugin, logger zerolog.Logger) (pluginsdk.Plugin, error) {
+func withSupportPolicy(routerPlugin *router.Plugin, logger zerolog.Logger) (pluginserver.Plugin, error) {
 	severity, err := pluginsettings.ParseSupportPolicy(os.Getenv(pluginsettings.SupportPolicyEnv))
 	if err != nil {
 		logger.Error().Err(err).Str("variable", pluginsettings.SupportPolicyEnv).Msg("invalid support policy setting")

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +11,7 @@ import (
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 
 	"github.com/rshade/finfocus-plugin-aws-public/internal/plugin"
+	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginserver/servertest"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginsettings"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pricing"
 )
@@ -55,51 +55,8 @@ func TestWithSupportPolicy(t *testing.T) {
 			if err != nil {
 				t.Fatalf("withSupportPolicy(%q): %v", tt.value, err)
 			}
-			assertServedPolicy(t, served, tt.severity)
+			servertest.AssertSupportPolicy(t, served, tt.severity)
 		})
-	}
-}
-
-func assertServedPolicy(t *testing.T, served pluginsdk.Plugin, severity pbc.PolicySeverity) {
-	t.Helper()
-	provider, isPolicySource := served.(pluginsdk.PolicySourceProvider)
-	infoProvider, ok := served.(pluginsdk.PluginInfoProvider)
-	if !ok {
-		t.Fatalf("served %T does not provide plugin info", served)
-	}
-	info, err := infoProvider.GetPluginInfo(context.Background(), &pbc.GetPluginInfoRequest{})
-	if err != nil {
-		t.Fatalf("GetPluginInfo: %v", err)
-	}
-	advertised := slices.Contains(info.GetCapabilities(), pbc.PluginCapability_PLUGIN_CAPABILITY_POLICY_SOURCE)
-
-	if severity == pbc.PolicySeverity_POLICY_SEVERITY_UNSPECIFIED {
-		if isPolicySource || advertised {
-			t.Fatalf("rule off: served %T is a policy source=%v, advertises it=%v", served, isPolicySource, advertised)
-		}
-		return
-	}
-	if !isPolicySource || !advertised {
-		t.Fatalf("rule on: served %T is a policy source=%v, advertises it=%v", served, isPolicySource, advertised)
-	}
-	resp, err := provider.EvaluatePolicies(context.Background(), &pbc.EvaluatePoliciesRequest{
-		Resources: []*pbc.ResourceDescriptor{{
-			Provider:     "aws",
-			ResourceType: "aws:eks/cluster:Cluster",
-			Region:       "us-east-1",
-			Tags:         map[string]string{"version": "1.31"},
-		}},
-	})
-	if err != nil {
-		t.Fatalf("EvaluatePolicies: %v", err)
-	}
-	outcomes := resp.GetResults()[0].GetEvaluation().GetOutcomes()
-	if len(outcomes) != 1 {
-		t.Fatalf("EKS 1.31 got %d outcomes, want 1", len(outcomes))
-	}
-	outcome := outcomes[0]
-	if outcome.GetRuleId() != plugin.SupportPolicyRuleID || outcome.GetSeverity() != severity {
-		t.Fatalf("outcome = %v, want rule %s with severity %v", outcome, plugin.SupportPolicyRuleID, severity)
 	}
 }
 

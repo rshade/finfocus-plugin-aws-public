@@ -57,10 +57,6 @@ security overhead of cloud credentials.
     they have already drifted (the metrics aggregator scrapes 8001-8012
     while 10 regions run) [S]
   - [ ] #260 Make the metrics aggregation failure threshold configurable [S]
-- **[Planned] Capability Reporting:**
-  - [ ] #258 `Supports` advertises SDK-inferred capabilities (including the
-    `BUDGETS` and `DISMISS_RECOMMENDATIONS` stubs) that `GetPluginInfo`
-    leaves out; per-resource capabilities are optional [M]
 - **[Planned] Testing & Quality:**
   - [ ] #216 Pulumi YAML fixture runner for end-to-end tests [L]
   - [ ] #174 Optional grpcurl smoke test over gRPC reflection [M]
@@ -86,6 +82,7 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #258 `capabilities`: keep `Supports` in sync with `GetPluginInfo` for both binaries. [M]
 - [x] #559 `plugin`: price EKS clusters without a version or SKU at the standard rate. [S]
 - [x] #538 `policy`: optional extended-support rule served through `PolicySourceService`. Closed 2026-12-17. [M]
 - [x] `deps`: finfocus-spec v0.8.3. [S]

@@ -161,7 +161,15 @@ func (r *Plugin) Supports(ctx context.Context, req *pbc.SupportsRequest) (*pbc.S
 		return nil, wrapRegionError(region, err)
 	}
 
-	return client.Supports(propagateTraceID(ctx, traceID), req.GetResource())
+	resp, err := client.Supports(propagateTraceID(ctx, traceID), req.GetResource())
+	if err != nil {
+		return nil, err
+	}
+	// The child may be an older binary with SDK-inferred capabilities.
+	// Let the SDK populate both fields from the served router's PluginInfo.
+	resp.CapabilitiesEnum = nil
+	resp.Capabilities = nil
+	return resp, nil
 }
 
 // GetProjectedCost delegates to the region-specific child process.
