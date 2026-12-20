@@ -97,6 +97,14 @@ implemented interfaces, which would advertise the router's `GetBudgets` and
 `DismissRecommendation` stubs. `HandleDryRun` is a real handler, so
 `PLUGIN_CAPABILITY_DRY_RUN` stays on the router list.
 
+Both binaries build the SDK configuration from the served plugin's
+`GetPluginInfo` after applying the optional policy wrapper. The SDK fills
+`Supports.CapabilitiesEnum` from this list and derives the legacy map on
+both supported and declined responses. The router clears the child's
+capability fields so its own list applies even with an older child.
+`POLICY_SOURCE` appears only when enabled. Resource-specific metrics stay
+in `SupportedMetrics`.
+
 ### Plugin settings (finfocus-spec v0.7.6+)
 
 `GetPluginInfoResponse.settings` tells the host which environment variables a

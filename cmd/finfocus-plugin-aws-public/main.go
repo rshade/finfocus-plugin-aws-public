@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"flag"
-	"maps"
 	"os"
 	"os/signal"
 	"strconv"
@@ -16,9 +15,9 @@ import (
 
 	"github.com/rshade/finfocus-plugin-aws-public/internal/plugin"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginid"
+	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginserver"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pluginsettings"
 	"github.com/rshade/finfocus-plugin-aws-public/internal/pricing"
-	"github.com/rshade/finfocus-plugin-aws-public/pkg/cfnparse"
 )
 
 // version is the plugin version, set at build time via ldflags.
@@ -114,26 +113,11 @@ func run() error {
 	// Check if web serving is enabled (for browser/testing access)
 	webEnabled := strings.ToLower(os.Getenv("FINFOCUS_PLUGIN_WEB_ENABLED")) == "true"
 
-	baseMeta := map[string]string{
-		"region": region,
-		"type":   "public-pricing-fallback",
+	config, err := pluginserver.Config(ctx, served)
+	if err != nil {
+		return err
 	}
-	maps.Copy(baseMeta, cfnparse.ParseMetadata())
-
-	// Serve using pluginsdk
-	config := pluginsdk.ServeConfig{
-		Plugin: served,
-		Port:   port, // Use determined port (0 for ephemeral)
-		// PluginInfo enables GetPluginInfo RPC for version negotiation with Core
-		PluginInfo: &pluginsdk.PluginInfo{
-			Name:        pluginid.Name,
-			Version:     version, // Injected by GoReleaser via -X main.version
-			SpecVersion: pluginsdk.SpecVersion,
-			Providers:   []string{"aws"},
-			Metadata:    plugin.PricingInfoMetadata(pricingClient, baseMeta),
-			Settings:    pluginsettings.Region(),
-		},
-	}
+	config.Port = port
 
 	// Enable web serving if requested (supports browser access via connect-go)
 	webConfig, err := parseWebConfig(webEnabled, logger)
@@ -192,7 +176,7 @@ func parseDeprecatedPort(logger zerolog.Logger) int {
 // EvaluatePolicies. With advisory or mandatory it is the wrapper that serves
 // and advertises the rule. An invalid value is logged and returned, so startup
 // fails instead of a typo silently turning the rule off.
-func withSupportPolicy(awsPlugin *plugin.AWSPublicPlugin, logger zerolog.Logger) (pluginsdk.Plugin, error) {
+func withSupportPolicy(awsPlugin *plugin.AWSPublicPlugin, logger zerolog.Logger) (pluginserver.Plugin, error) {
 	severity, err := pluginsettings.ParseSupportPolicy(os.Getenv(pluginsettings.SupportPolicyEnv))
 	if err != nil {
 		logger.Error().Err(err).Str("variable", pluginsettings.SupportPolicyEnv).Msg("invalid support policy setting")

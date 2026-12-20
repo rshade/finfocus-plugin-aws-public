@@ -812,6 +812,10 @@ rpc Supports(SupportsRequest) returns (SupportsResponse);
 - `supported: false` with reason - For a non-AWS provider, a region mismatch, or an unknown type
 - `supported_metrics` - For EC2: includes `METRIC_KIND_CARBON_FOOTPRINT`
 
+The `capabilities_enum` list matches `GetPluginInfo` even when `supported` is
+false. The SDK derives the legacy `capabilities` map from that list. Use
+`supported` to decide whether the plugin can price this resource.
+
 ### GetProjectedCost()
 
 Estimates monthly cost for a resource.
