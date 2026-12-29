@@ -66,6 +66,9 @@ type mockPricingClient struct {
 	natOffer              string
 }
 
+// mockMultiAZSuffix marks Multi-AZ entries in the mocks' RDS rate maps.
+const mockMultiAZSuffix = "/Multi-AZ"
+
 // newMockPricingClient creates a new mockPricingClient with default values.
 func newMockPricingClient(region, currency string) *mockPricingClient {
 	return &mockPricingClient{
@@ -165,7 +168,8 @@ func (m *mockPricingClient) S3PricePerGBMonth(storageClass string) (float64, boo
 // RDSInstancePrice selects from rdsVariants with the real selection rules
 // when the key has variants. Otherwise it falls back to the single rate in
 // rdsInstancePrices (and rdsInstanceVCPUs), ignoring edition and license
-// filters, so tests that need only one rate per class stay short.
+// filters, so tests that need only one rate per class stay short. A Multi-AZ
+// query reads "instanceType/engine/Multi-AZ", never the Single-AZ entry.
 func (m *mockPricingClient) RDSInstancePrice(q pricing.RDSInstanceQuery) (pricing.RDSInstanceRate, bool) {
 	m.rdsInstanceCalled++
 	key := q.InstanceType + "/" + q.Engine
@@ -175,6 +179,9 @@ func (m *mockPricingClient) RDSInstancePrice(q pricing.RDSInstanceQuery) (pricin
 	// Legacy entries carry no license model, so a query that filters by one
 	// finds nothing, as it does for MySQL and PostgreSQL rows in the Price
 	// List. Tests that need a license model use rdsVariants.
+	if q.MultiAZ {
+		key += mockMultiAZSuffix
+	}
 	price, found := m.rdsInstancePrices[key]
 	if !found || q.LicenseModel != "" {
 		return pricing.RDSInstanceRate{}, false
@@ -182,8 +189,11 @@ func (m *mockPricingClient) RDSInstancePrice(q pricing.RDSInstanceQuery) (pricin
 	return pricing.RDSInstanceRate{HourlyRate: price, VCPU: m.rdsInstanceVCPUs[key]}, true
 }
 
-func (m *mockPricingClient) RDSStoragePricePerGBMonth(volumeType string) (float64, bool) {
+func (m *mockPricingClient) RDSStoragePricePerGBMonth(volumeType string, multiAZ bool) (float64, bool) {
 	m.rdsStoragePriceCalled++
+	if multiAZ {
+		volumeType += mockMultiAZSuffix
+	}
 	price, found := m.rdsStoragePrices[volumeType]
 	return price, found
 }

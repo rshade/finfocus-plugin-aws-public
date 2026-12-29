@@ -302,6 +302,15 @@ func lifecycleSKUOptional(service string, resource *pbc.ResourceDescriptor) bool
 	}
 }
 
+// unpriced is the result for a resource with no rate: a $0 response that keeps
+// the support dates when the version is in the calendar, or the error itself.
+func (q supportQuote) unpriced(unavailable *PricingUnavailableError) (*pbc.GetProjectedCostResponse, error) {
+	if q.lifecycle != nil {
+		return unpricedSupportLifecycle(q.lifecycle, unavailable), nil
+	}
+	return nil, unavailable
+}
+
 func unpricedSupportLifecycle(
 	lifecycle *pbc.SupportLifecycle, unavailable *PricingUnavailableError,
 ) *pbc.GetProjectedCostResponse {

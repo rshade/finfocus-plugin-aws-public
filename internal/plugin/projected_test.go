@@ -1480,6 +1480,9 @@ func TestGetProjectedCost_RDS_StorageTagKeys(t *testing.T) {
 		gp2Rate    = 0.115
 		gp3Rate    = 0.10
 		io1Rate    = 0.125
+
+		multiAZHourlyRate = 0.135
+		multiAZIO1Rate    = 0.25
 	)
 
 	tests := []struct {
@@ -1497,7 +1500,7 @@ func TestGetProjectedCost_RDS_StorageTagKeys(t *testing.T) {
 			tags: map[string]string{
 				"storageType": "io1", "allocatedStorage": "500", "multiAz": "true",
 			},
-			wantSizeGB: 500, wantStorageType: "io1", wantRate: io1Rate, wantMultiAZ: true,
+			wantSizeGB: 500, wantStorageType: "io1", wantRate: multiAZIO1Rate, wantMultiAZ: true,
 			wantNoNotes: []string{"storage type defaulted", "size defaulted"},
 		},
 		{
@@ -1511,7 +1514,7 @@ func TestGetProjectedCost_RDS_StorageTagKeys(t *testing.T) {
 			tags: map[string]string{
 				"storage_type": "io1", "storage_size": "500", "multi_az": "true",
 			},
-			wantSizeGB: 500, wantStorageType: "io1", wantRate: io1Rate, wantMultiAZ: true,
+			wantSizeGB: 500, wantStorageType: "io1", wantRate: multiAZIO1Rate, wantMultiAZ: true,
 			wantNoNotes: []string{"storage type defaulted", "size defaulted"},
 		},
 		{
@@ -1520,7 +1523,7 @@ func TestGetProjectedCost_RDS_StorageTagKeys(t *testing.T) {
 				"storageType": "io1", "allocatedStorage": "500", "multiAz": "true",
 				"storage_type": "gp2", "storage_size": "30", "multi_az": "false",
 			},
-			wantSizeGB: 500, wantStorageType: "io1", wantRate: io1Rate, wantMultiAZ: true,
+			wantSizeGB: 500, wantStorageType: "io1", wantRate: multiAZIO1Rate, wantMultiAZ: true,
 			wantNoNotes: []string{"storage type defaulted", "size defaulted"},
 		},
 		{
@@ -1529,7 +1532,7 @@ func TestGetProjectedCost_RDS_StorageTagKeys(t *testing.T) {
 				"storageType": "", "allocatedStorage": "", "multiAz": "",
 				"storage_type": "io1", "storage_size": "500", "multi_az": "true",
 			},
-			wantSizeGB: 500, wantStorageType: "io1", wantRate: io1Rate, wantMultiAZ: true,
+			wantSizeGB: 500, wantStorageType: "io1", wantRate: multiAZIO1Rate, wantMultiAZ: true,
 			wantNoNotes: []string{"storage type defaulted", "size defaulted"},
 		},
 		{
@@ -1564,6 +1567,8 @@ func TestGetProjectedCost_RDS_StorageTagKeys(t *testing.T) {
 			mock.rdsStoragePrices["gp2"] = gp2Rate
 			mock.rdsStoragePrices["gp3"] = gp3Rate
 			mock.rdsStoragePrices["io1"] = io1Rate
+			mock.rdsInstancePrices["db.t3.medium/PostgreSQL"+mockMultiAZSuffix] = multiAZHourlyRate
+			mock.rdsStoragePrices["io1"+mockMultiAZSuffix] = multiAZIO1Rate
 			plugin := NewAWSPublicPlugin("us-east-1", "test-version", mock, zerolog.Nop())
 
 			tags := map[string]string{"engine": "postgres"}
@@ -1582,7 +1587,11 @@ func TestGetProjectedCost_RDS_StorageTagKeys(t *testing.T) {
 				t.Fatalf("GetProjectedCost() returned error: %v", err)
 			}
 
-			wantCost := hourlyRate*HoursPerMonthProd + tt.wantRate*float64(tt.wantSizeGB)
+			wantHourly := hourlyRate
+			if tt.wantMultiAZ {
+				wantHourly = multiAZHourlyRate
+			}
+			wantCost := wantHourly*HoursPerMonthProd + tt.wantRate*float64(tt.wantSizeGB)
 			if math.Abs(resp.GetCostPerMonth()-wantCost) > 1e-9 {
 				t.Errorf("CostPerMonth = %v, want %v", resp.GetCostPerMonth(), wantCost)
 			}

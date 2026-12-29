@@ -570,16 +570,18 @@ func (p *AWSPublicPlugin) getEBSRecommendations(
 }
 
 // rdsLookup is what an RDS instance is priced by in recommendations: its
-// engine and its declared license model.
+// engine, its declared license model, and its deployment option.
 type rdsLookup struct {
 	engine  rdsEngine
 	license rdsLicenseModel
+	multiAZ bool
 }
 
-// extractRDSLookup resolves the engine and the declared license model from
-// resource tags.
+// extractRDSLookup resolves the engine, the declared license model, and the
+// deployment option from resource tags.
 func extractRDSLookup(tags map[string]string) rdsLookup {
-	return rdsLookup{engine: resolveRDSEngine(tags), license: parseRDSLicenseModel(tags)}
+	engine := resolveRDSEngine(tags)
+	return rdsLookup{engine: engine, license: parseRDSLicenseModel(tags), multiAZ: rdsMultiAZPriced(tags, engine)}
 }
 
 // rdsRecommendationRates looks up the hourly rate of the current RDS class
@@ -589,7 +591,8 @@ func extractRDSLookup(tags map[string]string) rdsLookup {
 // is queried with the edition and license model of the current class's
 // selected row, not the default preference: a target that sells the edition
 // only as bring-your-own-license would otherwise be compared with a License
-// included current class, and the license would count as savings.
+// included current class, and the license would count as savings. Both classes
+// use the same deployment option.
 //
 // The rates are full hourly rates: an unbundled SQL Server class includes its
 // separately billed license. ok is false when either rate, or either side's
@@ -603,6 +606,7 @@ func (p *AWSPublicPlugin) rdsRecommendationRates(
 		Engine:       lookup.engine.priceList,
 		Edition:      lookup.engine.edition,
 		LicenseModel: lookup.license.filter,
+		MultiAZ:      lookup.multiAZ,
 	}
 	current, found := p.pricing.RDSInstancePrice(query)
 	if !found {

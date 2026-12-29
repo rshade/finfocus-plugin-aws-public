@@ -73,11 +73,14 @@ const (
 	RDSLicenseMarketplace = "Marketplace"
 )
 
-// RDSInstanceVariant is one eligible Single-AZ "Database Instance" Price List
-// row for an instance class and engine. AWS publishes several rows per class
-// and engine for Oracle, SQL Server and Db2, one per license model and
+// RDSInstanceVariant is one eligible "Database Instance" Price List row for an
+// instance class and engine. AWS publishes a Single-AZ and usually a Multi-AZ
+// row, and for Oracle, SQL Server and Db2 one of each per license model and
 // edition; the index keeps all of them.
 type RDSInstanceVariant struct {
+	// MultiAZ is true for a "Multi-AZ" row (a primary and one standby) and
+	// false for a "Single-AZ" row. HourlyRate covers every node of the row.
+	MultiAZ bool
 	// LicenseModel is the Price List licenseModel, for example
 	// "License included" or "Bring your own license".
 	LicenseModel string
@@ -89,6 +92,7 @@ type RDSInstanceVariant struct {
 	// HourlyRate is the on-demand USD rate per instance hour.
 	HourlyRate float64
 	// VCPU is the row's vcpu attribute, 0 when it is not a positive integer.
+	// It counts one node, also on a Multi-AZ row.
 	// It varies by engine for some classes (SQL Server reports fewer vCPUs
 	// than MySQL from 2xlarge up on several Intel classes).
 	VCPU int
@@ -103,7 +107,8 @@ type RDSInstanceVariant struct {
 	// WindowsMultiplier is the row's windowslicensemultiplier, 1 when absent
 	// or invalid.
 	WindowsMultiplier float64
-	// InstanceUsage is true for an "InstanceUsage:" row. AWS repeats most
+	// InstanceUsage is true for an instance-hour row ("InstanceUsage:", or
+	// "Multi-AZUsage:" and "MirrorUsage:" for Multi-AZ). AWS repeats most
 	// rows with usage type "UnusedBox:" at the same rate but without the
 	// unbundledLicensing flag, so selection prefers the InstanceUsage row.
 	InstanceUsage bool
@@ -131,6 +136,9 @@ type RDSInstanceQuery struct {
 	Edition string
 	// LicenseModel is the Price List licenseModel to require, or "".
 	LicenseModel string
+	// MultiAZ requires a Multi-AZ row when true and a Single-AZ row when
+	// false. Neither is ever returned in place of the other.
+	MultiAZ bool
 }
 
 // RDSInstanceRate is the price of the RDS instance variant a query selected.
@@ -146,7 +154,7 @@ type RDSInstanceRate struct {
 	// Unbundled is true when the selected row bills the license separately.
 	Unbundled bool
 	// BYOLHourly is the rate of the most preferred bring-your-own-license row
-	// with the selected row's edition, 0 when there is none. The difference
+	// with the selected row's edition and deployment, 0 when there is none. The difference
 	// from a License included HourlyRate is the license share.
 	BYOLHourly float64
 	// AlternativeModels is the number of distinct license models sold for the
