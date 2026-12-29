@@ -250,12 +250,12 @@ Each region has its own binary to minimize size and ensure accurate pricing:
 
 **ECS Fargate services**
 
-The billing detail lists which inputs used defaults. If the service omits CPU,
-memory, or task count, the estimate uses 0.25 vCPU, 0.5 GiB, or one task,
-respectively. CPU, memory, architecture, operating system, and ephemeral storage
-come from the linked task definition when the host sends it. A value set on the
-service itself wins. When nothing describes the task, the estimate also assumes
-x86_64 and lists the architecture as a default.
+CPU, memory, architecture, operating system, and ephemeral storage come from the
+service, or else from the linked task definition when the host sends it. If
+neither gives a usable CPU or memory value, the estimate uses 0.25 vCPU or
+0.5 GiB. If the service omits the task count, the estimate uses one task. When
+nothing describes the task, the estimate also assumes x86_64. The billing detail
+lists which of these defaults were used.
 
 **Support lifecycle for RDS, Aurora, ElastiCache, and EKS**
 

@@ -97,7 +97,8 @@ func (p *AWSPublicPlugin) fargateInvalid(traceID, msg string) error {
 
 // fargateNested reads one field of a nested block. It checks a struct on attributes,
 // then dotted tags, then a Go map-string tag, which is how
-// finfocus core flattens a multi-field Terraform block.
+// finfocus core flattens a multi-field Terraform block. The Pulumi unknown
+// placeholder counts as absent in all three.
 func fargateNested(tags map[string]string, in resourceInputs, parents, fields []string) string {
 	for _, parent := range parents {
 		if st, ok := in.Struct(parent); ok {
@@ -108,7 +109,7 @@ func fargateNested(tags map[string]string, in resourceInputs, parents, fields []
 	}
 	for _, parent := range parents {
 		for _, field := range fields {
-			if v := strings.TrimSpace(tags[parent+"."+field]); v != "" {
+			if v := strings.TrimSpace(tags[parent+"."+field]); v != "" && v != pulumiUnknownValue {
 				return v
 			}
 		}
@@ -125,13 +126,7 @@ func goMapField(raw string, fields []string) string {
 	if !strings.HasPrefix(strings.TrimSpace(raw), "map[") {
 		return ""
 	}
-	m := parseGoMapString(raw)
-	for _, field := range fields {
-		if v := m[field]; v != "" {
-			return v
-		}
-	}
-	return ""
+	return knownTag(parseGoMapString(raw), fields)
 }
 
 // fargateProviders returns the upper-cased capacity provider strategy text

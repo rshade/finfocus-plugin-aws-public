@@ -142,3 +142,31 @@ func TestGetProjectedCost_ECSFargate_UnknownServiceTags(t *testing.T) {
 	}
 	assert.Contains(t, projectedECS(t, res).GetBillingDetail(), "(0.5 vCPU + 1 GiB), Linux arm64")
 }
+
+// TestGetProjectedCost_ECSFargate_UnknownNestedServiceTags verifies that an
+// unknown value nested in the service's tags, dotted or as a Go map string, does
+// not hide the linked task definition's value.
+func TestGetProjectedCost_ECSFargate_UnknownNestedServiceTags(t *testing.T) {
+	for name, tags := range map[string]map[string]string{
+		"dotted": {
+			"runtimePlatform.cpuArchitecture": pulumiUnknownValue,
+			"ephemeralStorage.sizeInGib":      pulumiUnknownValue,
+		},
+		"map string": {
+			"runtimePlatform":  "map[cpuArchitecture:" + pulumiUnknownValue + "]",
+			"ephemeralStorage": "map[sizeInGib:" + pulumiUnknownValue + "]",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := ecsServiceWithTask(t, nil, map[string]any{
+				"cpu": "512", "memory": "1024",
+				"runtimePlatform":  map[string]any{"cpuArchitecture": "ARM64"},
+				"ephemeralStorage": map[string]any{"sizeInGib": 50},
+			})
+			maps.Copy(res.GetTags(), tags)
+			detail := projectedECS(t, res).GetBillingDetail()
+			assert.Contains(t, detail, "Linux arm64")
+			assert.Contains(t, detail, "50 GiB ephemeral")
+		})
+	}
+}
