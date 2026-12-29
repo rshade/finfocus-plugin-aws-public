@@ -29,7 +29,7 @@ All plugin Repos must use the following tool versions (pinned in `mise.toml`):
 
 ```toml
 [tools]
-go = "1.27.1"
+go = "1.27.5"
 golangci-lint = "2.14.0"
 actionlint = "1.7.12"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.8.0"
@@ -44,7 +44,7 @@ vale = "3.20.0"
 ```
 
 **Rationale:**
-- **Go 1.27.1**: Matches core finfocus and finfocus-spec
+- **Go 1.27.5**: Matches core finfocus and finfocus-spec
 - **golangci-lint 2.14.0**: Matches core repo; enforces consistent lint rules
 - **govulncheck 1.8.0**: Security scanning for known vulnerabilities
 - **goreleaser 2.18.2**: Multi-platform binary release automation
@@ -159,7 +159,7 @@ Each plugin repository runs automated security checks:
 
 ### govulncheck in CI
 
-The `test.yml` workflow includes a non-blocking govulncheck step. It is marked `continue-on-error: true` because all plugins currently depend on `google.golang.org/grpc` v1.84.0, which has a known vulnerability (GO-2026-6443) fixed only in an unreleased development version. This is an upstream issue affecting every gRPC-based plugin and does not require action by plugin maintainers. Once `google.golang.org/grpc` v1.85.0 is released, the step can be changed to blocking.
+The `test.yml` workflow runs govulncheck as a blocking step: a known vulnerability in code the plugin calls fails the job. govulncheck checks the standard library of the Go that runs it, so the Go version in `mise.toml` must match the `go` directive in `go.mod`, which builds the releases. Renovate updates both in its `go toolchain` pull request.
 
 ## Documentation Standards
 

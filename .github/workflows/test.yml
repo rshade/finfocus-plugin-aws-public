@@ -54,22 +54,6 @@ jobs:
           version: v2.16.0
           args: --timeout=9m
 
-      # Vulnerability scanning: this step detects known CVEs in dependencies.
-      # Currently blocked by GO-2026-6443 (google.golang.org/grpc v1.84.0, fixed
-      # in dev version only). This is a known upstream issue affecting all plugins
-      # that use pluginsdk.Serve(), so we allow the step to fail without blocking CI.
-      # Once upstream releases v1.85.0, remove continue-on-error.
-      # mise's go: backend requires mise-managed Go; the setup-go toolchain
-      # above is not visible to it, so install go first.
-      - name: Install govulncheck
-        uses: jdx/mise-action@v5
-        with:
-          install_only: true
-          install_args: go go:golang.org/x/vuln/cmd/govulncheck
-      - name: Run govulncheck
-        run: govulncheck ./...
-        continue-on-error: true
-
       # Runs every pricing test against freshly generated us-east-1 data, so a
       # product AWS moves or renames between offers fails the PR (see #389).
       - name: Verify pricing data against real us-east-1 data
@@ -85,6 +69,20 @@ jobs:
       - name: Verify binary has real pricing (functional test)
         run: go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/plugin/... -v -timeout=30s
         if: success()
+
+      # Vulnerability scanning: a reachable known vulnerability fails the job.
+      # It runs last so that a new advisory never skips the pricing checks above.
+      # govulncheck checks the standard library of the Go that runs it, so the
+      # mise.toml Go version must match go.mod, which builds the releases.
+      # mise's go: backend requires mise-managed Go; the setup-go toolchain
+      # above is not visible to it, so install go first.
+      - name: Install govulncheck
+        uses: jdx/mise-action@v5
+        with:
+          install_only: true
+          install_args: go go:golang.org/x/vuln/cmd/govulncheck
+      - name: Run govulncheck
+        run: govulncheck ./...
 
   # The region list comes from internal/pricing/regions.yaml, so adding a
   # region there adds a build job without editing this file.

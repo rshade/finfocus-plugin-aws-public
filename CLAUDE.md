@@ -1426,6 +1426,15 @@ Go version, bump all three (`go mod edit -go=X && go mod tidy` in each); CI read
 the version from `go.mod` with `GOTOOLCHAIN=local` and fails `make
 generate-embeds` with "updates to go.mod needed" otherwise.
 
+`setup-go` installs the exact `go` directive, so the directive decides which
+standard library the releases contain. Renovate treats it as a minimum by
+default and never bumps it; the `go toolchain` rule in `renovate.json` sets
+`rangeStrategy: bump` and groups all four `go.mod` files with `mise.toml` and
+the Dockerfile. Keep them in step: CI runs govulncheck with mise's Go, so a
+newer mise version hides vulnerabilities that the release binaries have
+(v0.3.5 shipped on 1.27.1 while the scan ran on 1.27.5). The scan is blocking.
+To check a built binary, use `govulncheck -mode=binary <file>`.
+
 ### Working with Build Tags
 - Region-specific files use build tags like `//go:build region_use1`
 - The fallback file uses negation: `//go:build !region_use1 && !region_usw2 && !region_euw1`

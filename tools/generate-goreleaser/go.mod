@@ -1,6 +1,6 @@
 module github.com/rshade/finfocus-plugin-aws-public/tools/generate-goreleaser
 
-go 1.27.1
+go 1.27.5
 
 require github.com/rshade/finfocus-plugin-aws-public v0.3.2
 

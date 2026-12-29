@@ -12,10 +12,6 @@
   "timezone": "UTC",
   "packageRules": [
     {
-      "matchDepNames": ["go"],
-      "allowedVersions": "~1.27"
-    },
-    {
       "description": "testdata go.mod files are fixtures whose pinned versions are what the tests assert, so Renovate must not bump them.",
       "matchFileNames": [
         "**/testdata/**"
@@ -42,6 +38,14 @@
       ],
       "groupName": "go major dependencies",
       "groupSlug": "go-major-deps"
+    },
+    {
+      "description": "CI and releases read the Go version from go.mod, so bump the directive and keep every Go pin (go.mod files, mise, Docker) in one PR. Must stay after the gomod rules so its group name wins.",
+      "matchDepNames": ["go", "golang"],
+      "groupName": "go toolchain",
+      "groupSlug": "go-toolchain",
+      "allowedVersions": "/^1\\.27\\./",
+      "rangeStrategy": "bump"
     }
   ]
 }
