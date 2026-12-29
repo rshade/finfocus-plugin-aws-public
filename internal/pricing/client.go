@@ -86,7 +86,8 @@ type PricingClient interface {
 
 	// RDSInstancePrice returns the rate of the RDS instance variant that
 	// matches q: the instance class, the Price List engine (e.g. "MySQL",
-	// "SQL Server"), and optional edition and license model filters. With no
+	// "SQL Server"), the deployment option, and optional edition and license
+	// model filters. A missing Multi-AZ row is never replaced by Single-AZ. With no
 	// filters the default preference applies: License included, then
 	// Marketplace, then no license, then bring-your-own; Standard editions
 	// first. Returns (rate, true) if found, (zero, false) if not.
@@ -94,8 +95,9 @@ type PricingClient interface {
 
 	// RDSStoragePricePerGBMonth returns monthly rate per GB for RDS storage.
 	// volumeType: e.g., "gp2", "gp3", "io1"
+	// multiAZ: true for the Multi-AZ rate, false for Single-AZ
 	// Returns (price, true) if found, (0, false) if not found.
-	RDSStoragePricePerGBMonth(volumeType string) (float64, bool)
+	RDSStoragePricePerGBMonth(volumeType string, multiAZ bool) (float64, bool)
 
 	// EKSClusterPricePerHour returns hourly rate for EKS cluster control plane.
 	// extendedSupport: true for extended support pricing, false for standard support.
@@ -234,7 +236,7 @@ type Client struct {
 	ebsIndex map[string]ebsPrice
 	s3Index  map[string]s3Price
 
-	// RDS pricing indexes (key: "instanceType/engine" for instances, "volumeType" for storage)
+	// RDS pricing indexes (key: "instanceType/engine" for instances, see rdsStorageKey for storage)
 	rdsInstanceIndex map[string][]RDSInstanceVariant
 	rdsStorageIndex  map[string]rdsStoragePrice
 
@@ -985,16 +987,17 @@ func (c *Client) parseRDSPricing(data []byte) (string, error) { //nolint:gocogni
 		if prod.ProductFamily == "Database Instance" {
 			instClass := attrs["instanceType"]
 			engine := attrs["databaseEngine"]
-			deployOption := attrs["deploymentOption"]
+			multiAZ, deploymentIndexed := rdsMultiAZDeployment(attrs["deploymentOption"])
 			rank, eligible := rdsInstanceVariantRank(attrs)
 
-			if instClass != "" && engine != "" && deployOption == "Single-AZ" && eligible {
+			if instClass != "" && engine != "" && deploymentIndexed && eligible {
 				key := fmt.Sprintf("%s/%s", instClass, engine)
 				rate, unit, found := getOnDemandPrice(&pricing, sku)
 				if !found || !isHourlyUnit(unit) {
 					continue
 				}
 				c.rdsInstanceIndex[key] = append(c.rdsInstanceIndex[key], RDSInstanceVariant{
+					MultiAZ:      multiAZ,
 					LicenseModel: attrs["licenseModel"],
 					Edition:      attrs["databaseEdition"],
 					Rank:         rank,
@@ -1015,21 +1018,20 @@ func (c *Client) parseRDSPricing(data []byte) (string, error) { //nolint:gocogni
 			c.indexRDSExtendedSupport(&pricing, sku, attrs)
 		}
 
-		// RDS Database Storage. Only Single-AZ storage is indexed, matching the
-		// Single-AZ instance index; Multi-AZ, readable-standby cluster and SQL
-		// Server Mirror storage share volume types but bill at 2-3x.
-		if prod.ProductFamily == "Database Storage" && attrs["deploymentOption"] == "Single-AZ" &&
-			attrs["locationType"] == locationTypeAWSRegion {
+		// RDS Database Storage, by volume type and deployment option.
+		if prod.ProductFamily == "Database Storage" && attrs["locationType"] == locationTypeAWSRegion {
+			multiAZ, deploymentIndexed := rdsMultiAZDeployment(attrs["deploymentOption"])
 			apiVolType, ok := rdsStorageVolumeType(attrs["volumeType"], attrs["usagetype"])
-			if !ok {
+			if !ok || !deploymentIndexed {
 				continue
 			}
+			key := rdsStorageKey(apiVolType, multiAZ)
 
 			rate, unit, found := getOnDemandPrice(&pricing, sku)
 			if found && unit == unitGBMonth {
-				prev, exists := c.rdsStorageIndex[apiVolType]
+				prev, exists := c.rdsStorageIndex[key]
 				if !exists || rate < prev.RatePerGBMonth {
-					c.rdsStorageIndex[apiVolType] = rdsStoragePrice{
+					c.rdsStorageIndex[key] = rdsStoragePrice{
 						Unit:           unit,
 						RatePerGBMonth: rate,
 						Currency:       currencyUSD,
@@ -1069,8 +1071,8 @@ func rdsStorageVolumeType(volumeType, usageType string) (string, bool) {
 	}
 }
 
-// rdsInstanceVariantRank decides which of several Single-AZ "Database Instance"
-// SKUs sharing an instanceType/databaseEngine key is indexed. Lower rank wins;
+// rdsInstanceVariantRank decides which of several "Database Instance" SKUs
+// sharing an instanceType/databaseEngine key and deployment option is preferred. Lower rank wins;
 // equal ranks are resolved by the lower hourly rate. eligible is false for SKUs
 // that are never indexed.
 //
@@ -1880,8 +1882,9 @@ func (c *Client) RDSInstancePrice(q RDSInstanceQuery) (RDSInstanceRate, bool) {
 }
 
 // RDSStoragePricePerGBMonth returns monthly rate per GB for RDS storage.
-// volumeType: e.g., "gp2", "gp3", "io1", "standard".
-func (c *Client) RDSStoragePricePerGBMonth(volumeType string) (float64, bool) {
+// volumeType: e.g., "gp2", "gp3", "io1", "standard". multiAZ selects the
+// Multi-AZ rate, which covers both copies of each GB.
+func (c *Client) RDSStoragePricePerGBMonth(volumeType string, multiAZ bool) (float64, bool) {
 	start := time.Now()
 	defer func() {
 		elapsed := time.Since(start)
@@ -1898,7 +1901,7 @@ func (c *Client) RDSStoragePricePerGBMonth(volumeType string) (float64, bool) {
 		return 0, false
 	}
 
-	price, found := c.rdsStorageIndex[volumeType]
+	price, found := c.rdsStorageIndex[rdsStorageKey(volumeType, multiAZ)]
 	if !found {
 		return 0, false
 	}

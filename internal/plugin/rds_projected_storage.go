@@ -12,16 +12,20 @@ type rdsProjectedStorage struct {
 	kindDefaulted     bool
 	sizeDefaulted     bool
 	provisionedAurora bool
+	multiAZ           bool
 }
 
+// rdsProjectedStorage resolves the storage type, size, and rate. It returns
+// false when the volume type has no Multi-AZ rate, so the caller never prices
+// Multi-AZ storage at $0 or at the Single-AZ rate.
 func (p *AWSPublicPlugin) rdsProjectedStorage(
-	traceID string, tags map[string]string, aurora bool,
-) rdsProjectedStorage {
+	traceID string, tags map[string]string, aurora, multiAZ bool,
+) (rdsProjectedStorage, bool) {
 	if aurora {
 		// Aurora storage is billed separately at the cluster level.
 		var storage rdsProjectedStorage
 		storage.provisionedAurora = true
-		return storage
+		return storage, true
 	}
 	storageType := strings.ToLower(firstTag(tags, rdsTagStorageType, rdsTagStorageTypeLegacy))
 	storageDefaulted := false
@@ -43,11 +47,12 @@ func (p *AWSPublicPlugin) rdsProjectedStorage(
 			Msg("invalid RDS storage size, defaulting to 20GB")
 	}
 
-	rate, _ := p.pricing.RDSStoragePricePerGBMonth(storageType)
+	rate, found := p.pricing.RDSStoragePricePerGBMonth(storageType, multiAZ)
 	return rdsProjectedStorage{
 		kind: storageType, sizeGB: storageSizeGB, rate: rate,
 		kindDefaulted: storageDefaulted, sizeDefaulted: sizeDefaulted, provisionedAurora: false,
-	}
+		multiAZ: multiAZ,
+	}, found || !multiAZ
 }
 
 func (s rdsProjectedStorage) billing(
@@ -66,7 +71,7 @@ func (s rdsProjectedStorage) billing(
 		defaultNotes = append(defaultNotes, "size defaulted to 20GB")
 	}
 
-	engineName := rdsEngineDisplayName(engine.priceList, edition) + licenseDetail.engineSuffix
+	engineName := rdsEngineDisplayName(engine.priceList, edition, s.multiAZ) + licenseDetail.engineSuffix
 	billingDetail = fmt.Sprintf("RDS %s %s, 730 hrs/month + %dGB %s storage%s",
 		instanceType, engineName, s.sizeGB, s.kind, licenseDetail.charge)
 	if s.provisionedAurora {

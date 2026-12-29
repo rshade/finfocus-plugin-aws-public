@@ -345,15 +345,17 @@ func (p *AWSPublicPlugin) rdsPricingSpec(traceID string, resource *pbc.ResourceD
 	tags := pricingTags(resource)
 	engine := resolveRDSEngine(tags)
 	license := p.parseRDSLicenseModelLogged(traceID, "GetPricingSpec", tags)
+	multiAZ := rdsMultiAZPriced(tags, engine)
 
 	rate, found := p.pricing.RDSInstancePrice(pricing.RDSInstanceQuery{
 		InstanceType: instanceType,
 		Engine:       engine.priceList,
 		Edition:      engine.edition,
 		LicenseModel: license.filter,
+		MultiAZ:      multiAZ,
 	})
 	if !found {
-		lookup := rdsEngineDisplayName(engine.priceList, engine.edition)
+		lookup := rdsEngineDisplayName(engine.priceList, engine.edition, multiAZ)
 		if license.filter != "" {
 			lookup += " and license model " + license.declared
 		}
@@ -373,16 +375,20 @@ func (p *AWSPublicPlugin) rdsPricingSpec(traceID string, resource *pbc.ResourceD
 	}
 
 	licenseDetail := describeRDSLicense(engine, license, rate)
-	engineName := rdsEngineDisplayName(engine.priceList, rate.Edition) + licenseDetail.engineSuffix
+	engineName := rdsEngineDisplayName(engine.priceList, rate.Edition, multiAZ) + licenseDetail.engineSuffix
+	deployment := "Single-AZ deployment"
+	if multiAZ {
+		deployment = "Multi-AZ deployment"
+	}
 	assumptions := []string{
 		fmt.Sprintf("Database engine: %s", engineName),
-		"Single-AZ deployment",
+		deployment,
 		"Storage costs billed separately",
 		"Backup storage not included",
 		"Read replicas billed separately",
 	}
 	assumptions = append(assumptions, licenseDetail.assumptions()...)
-	if line := p.rdsExtendedSupportAssumption(instanceType, rate.VCPU, tags); line != "" {
+	if line := p.rdsExtendedSupportAssumption(instanceType, rdsBilledVCPUs(rate.VCPU, multiAZ), tags); line != "" {
 		assumptions = append(assumptions, line)
 	}
 

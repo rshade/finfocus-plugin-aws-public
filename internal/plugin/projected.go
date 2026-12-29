@@ -1123,8 +1123,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 
 	support = lifecycle.selectFee(support, tags[aliasSupportType], at)
 
-	// Multi-AZ affects carbon estimation only
-	multiAZ := strings.EqualFold(firstTag(tags, rdsTagMultiAZ, rdsTagMultiAZLegacy), "true")
+	multiAZ := rdsMultiAZPriced(tags, engine)
 
 	license := p.parseRDSLicenseModelLogged(traceID, "GetProjectedCost", tags)
 
@@ -1134,19 +1133,19 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		Engine:       engine.priceList,
 		Edition:      engine.edition,
 		LicenseModel: license.filter,
+		MultiAZ:      multiAZ,
 	})
 	if !found {
-		unavailable := rdsPricingUnavailable(instanceType, engine, license)
-		if lifecycle.lifecycle != nil {
-			return unpricedSupportLifecycle(lifecycle.lifecycle, unavailable), nil
-		}
-		return nil, unavailable
+		return lifecycle.unpriced(rdsPricingUnavailable(instanceType, engine, license, multiAZ))
 	}
 	hourlyRate := rate.HourlyRate + rate.LicenseHourly
 	licenseDetail := describeRDSLicense(engine, license, rate)
 	licenseHourly, _ := rdsLicenseShare(rate)
 
-	storage := p.rdsProjectedStorage(traceID, tags, aurora)
+	storage, found := p.rdsProjectedStorage(traceID, tags, aurora, multiAZ)
+	if !found {
+		return lifecycle.unpriced(rdsStorageUnavailable(instanceType, storage.kind))
+	}
 
 	// Debug log successful lookup
 	p.logger.Debug().
@@ -1170,7 +1169,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 		priceVersion = supportVersion(rdsSupportProduct(engine), engineVersion)
 	}
 	lookupFee := func(request extendedSupportRequest) extendedSupportFee {
-		return p.rdsExtendedSupportFee(request, engine, instanceType, rate.VCPU, priceVersion)
+		return p.rdsExtendedSupportFee(request, engine, instanceType, rdsBilledVCPUs(rate.VCPU, multiAZ), priceVersion)
 	}
 	lifecycle.priceFeeWindows(totalCostPerMonth, lookupFee)
 	fee := lookupFee(support)
@@ -1204,7 +1203,7 @@ func (p *AWSPublicPlugin) estimateRDS( //nolint:funlen
 	carbonGrams, carbonOK := rdsEstimator.EstimateCarbonGrams(carbon.RDSInstanceConfig{
 		InstanceType:  instanceType,
 		Region:        resource.GetRegion(),
-		MultiAZ:       multiAZ,
+		MultiAZ:       rdsMultiAZRequested(tags),
 		StorageType:   storage.kind,
 		StorageSizeGB: float64(storage.sizeGB),
 		Utilization:   carbon.DefaultUtilization, // Use CCF default (50%)

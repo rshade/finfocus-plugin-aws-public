@@ -167,6 +167,19 @@ Each region has its own binary to minimize size and ensure accurate pricing:
 **RDS instances:**
 
 - Monthly cost: `hourly_rate × 730 + storage_rate × storage_gb`.
+- `multiAz: true` (alias `multi_az`) uses the AWS Multi-AZ rates for the
+  instance and its storage, which cover the primary and the standby.
+  `billing_detail` names it, for example
+  `RDS db.t4g.medium PostgreSQL Multi-AZ, 730 hrs/month + 100GB gp3 storage`.
+  - A class, edition, or storage type that AWS does not sell as Multi-AZ
+    returns $0 with a `billing_detail` that names Multi-AZ. The Single-AZ
+    rate is never used instead.
+  - The extended support fee counts the vCPU of both instances, because AWS
+    bills it on the standby too.
+  - Pricing specifications, actual-cost estimates, and recommendations use the
+    same rates.
+  - Aurora has no Multi-AZ instance rates, so the setting does not change its
+    price. Multi-AZ DB clusters (two readable standbys) are not priced.
 - The `engine` input selects the Price List engine and edition. Engine
   values follow the AWS `CreateDBInstance` names, case-insensitive:
 
@@ -220,7 +233,8 @@ Each region has its own binary to minimize size and ensure accurate pricing:
 - SQL Server on seventh and eighth generation classes (m7i, r7i, m8i, r8i,
   m8id, r8id, m8a, r8a, x2m) bills the license separately from the
   instance. The estimate adds it from the AWS RDS license fee offer:
-  `vCPU × (SQL Server rate + Windows rate)` per hour. Bring your own media
+  `vCPU × (SQL Server rate + Windows rate)` per hour. A Multi-AZ deployment
+  pays the Windows rate twice and the SQL Server rate once. Bring your own media
   and Developer editions pay only the Windows rate. `unit_price` includes
   it, `cost_breakdown.license` shows it, and `billing_detail` names it, for
   example `+ SQL Server and Windows license, 4 vCPU x $0.1660/vCPU-hr`.

@@ -113,8 +113,9 @@ func skippedFee(year pricing.ExtendedSupportYear, reason string) extendedSupport
 }
 
 // rdsExtendedSupportFee prices the RDS extended support fee: the published
-// rate per vCPU-hour for the engine major version and year, times the vCPU of
-// the instance row that supplies the instance rate, times 730 hours.
+// rate per vCPU-hour for the engine major version and year, times the billed
+// vCPUs (see rdsBilledVCPUs) of the instance row that supplies the instance
+// rate, times 730 hours.
 //
 // The fee needs an engine version and an engine the plugin prices. An absent
 // engine is priced as MySQL, like the instance rate; an engine that was sent
@@ -157,8 +158,8 @@ func (p *AWSPublicPlugin) rdsExtendedSupportFee(
 }
 
 // rdsExtendedSupportAssumption is the GetPricingSpec assumption line for an
-// RDS request, or "" when the fee was not requested. vcpu is the vCPU count of
-// the priced instance row. GetPricingSpec returns no error for a bad input, so
+// RDS request, or "" when the fee was not requested. vcpu is the billed vCPU
+// count (see rdsBilledVCPUs). GetPricingSpec returns no error for a bad input, so
 // an unknown year is stated as not priced.
 func (p *AWSPublicPlugin) rdsExtendedSupportAssumption(
 	instanceType string,

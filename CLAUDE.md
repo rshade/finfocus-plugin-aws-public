@@ -807,7 +807,26 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
     Values outside gp2/gp3/io1/io2/standard also fall back to gp2
   - Storage size (GB): `allocatedStorage`, then `storage_size`. Defaults to
     20 when the value is missing, non-numeric, or not positive
-  - Multi-AZ: `multiAz`, then `multi_az`. Only affects carbon (2×)
+  - Multi-AZ: `multiAz`, then `multi_az`. Selects the Multi-AZ rates (see
+    the next bullet) and doubles carbon
+- Multi-AZ (#561, `internal/plugin/rds_deployment.go`): `MultiAZ` on
+  `RDSInstanceVariant` and `RDSInstanceQuery` selects the Price List
+  `deploymentOption`, and `RDSStoragePricePerGBMonth` takes it as a parameter.
+  Never multiply the Single-AZ rate: `db.t4g.medium` is 0.129 against 0.065,
+  and bundled SQL Server Enterprise is about 1.3 to 1.8 times Single-AZ. A
+  missing Multi-AZ instance or storage rate is a `PricingUnavailableError`,
+  never the Single-AZ rate.
+  - Every RPC calls `rdsMultiAZPriced`, which is false for Aurora engines (the
+    Price List has only Single-AZ Aurora rows)
+  - `Multi-AZ (readable standbys)` rows belong to DB clusters and are not
+    indexed. `Multi-AZ (SQL Server Mirror)` storage repeats the `Multi-AZ`
+    rates and is not indexed
+  - Multi-AZ rows use usage type `Multi-AZUsage:`, or `MirrorUsage:` for SQL
+    Server, and report the vCPUs of one node. Unbundled SQL Server rows carry
+    `windowslicensemultiplier` 2, so the license formula needs no change
+  - Extended support has no Multi-AZ row, and AWS bills it on the standby, so
+    `rdsBilledVCPUs` doubles the vCPU count
+  - In test mocks, Multi-AZ rates use the key suffix `mockMultiAZSuffix`
 - The same names on `attributes` win over tags. `pricingTags` writes the
   winning value onto both the Pulumi name and the legacy name.
 - Engine resolution is `resolveRDSEngine` (`rds_engine.go`), shared by
@@ -853,7 +872,7 @@ go test -tags=integration -run TestIntegration_VerifyPricingEmbedded ./internal/
 - `cost_per_month`: (hourly_rate × 730) + (storage_rate × size_GB), plus the
   extended support fee when priced (see below). `hourly_rate` includes the
   unbundled SQL Server license
-- `billing_detail`: `RDS <class> <engine> [<edition>] [(<model>)], 730 hrs/month + <size>GB <type> storage`,
+- `billing_detail`: `RDS <class> <engine> [<edition>] [Multi-AZ] [(<model>)], 730 hrs/month + <size>GB <type> storage`,
   plus a `(... defaulted ...)` note for each defaulted value
 
 ### Support lifecycle
@@ -1140,7 +1159,7 @@ and excluded helps users accurately estimate total infrastructure costs.
 | ELB (ALB/NLB) | Fixed hourly + capacity unit charges | Data transfer, SSL/TLS termination, Gateway Load Balancer | N/A |
 | NAT Gateway | Hourly rate + data processing (per GB) | Data transfer OUT to internet, VPC peering transfer | N/A |
 | CloudWatch | Logs ingestion (tiered), storage, custom metrics (tiered) | Dashboards, alarms, contributor insights, cross-account | N/A |
-| RDS | Instance hours by engine, edition, and declared license model + storage (gp2/gp3/io1), the SQL Server license on unbundled classes, extended support fee when `support_type=extended` | Multi-AZ, read replicas, backups, IOPS, Aurora extended support, Microsoft 4-vCPU license minimum | ✅ gCO2e |
+| RDS | Instance hours by engine, edition, deployment (Single-AZ or Multi-AZ), and declared license model + storage (gp2/gp3/io1/io2/standard), the SQL Server license on unbundled classes, extended support fee when `support_type=extended` | Multi-AZ DB clusters (readable standbys), read replicas, backups, IOPS, Aurora extended support, Microsoft 4-vCPU license minimum | ✅ gCO2e |
 | S3 | Storage per GB-month by storage class | Requests, data transfer, lifecycle | ✅ gCO2e |
 | Lambda | Requests + compute (GB-seconds), x86_64/arm64 | Provisioned concurrency, Lambda@Edge | ✅ gCO2e |
 | DynamoDB | On-Demand/Provisioned throughput, storage | Global tables, streams, DAX, backups | ✅ gCO2e |

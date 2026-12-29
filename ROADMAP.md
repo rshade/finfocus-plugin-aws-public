@@ -82,6 +82,7 @@ security overhead of cloud credentials.
 
 ### 2026-Q4
 
+- [x] #561 `pricing`: Multi-AZ RDS instances and storage priced at AWS Multi-AZ rates. [M]
 - [x] `deps`: Go 1.27.5 for releases, kept in step by Renovate; vulnerability scan blocks CI. [S]
 - [x] #562 `plugin`: show defaulted ECS Fargate inputs in the billing detail. [S]
 - [x] #258 `capabilities`: keep `Supports` in sync with `GetPluginInfo` for both binaries. [M]

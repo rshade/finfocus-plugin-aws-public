@@ -26,14 +26,45 @@ func usageOrder(v RDSInstanceVariant) int {
 }
 
 // isRDSInstanceUsage reports whether an RDS usage type is the instance-hour
-// charge ("InstanceUsage:db.m5.large"), after any region prefix ("EU-").
+// charge, after any region prefix ("EU-"): "InstanceUsage:db.m5.large" for
+// Single-AZ, "Multi-AZUsage:" for Multi-AZ, and "MirrorUsage:" for Multi-AZ
+// SQL Server.
 func isRDSInstanceUsage(usageType string) bool {
-	return strings.HasPrefix(natGatewayUsage(usageType), "InstanceUsage:")
+	kind, _, _ := strings.Cut(natGatewayUsage(usageType), ":")
+	switch kind {
+	case "InstanceUsage", "Multi-AZUsage", "MirrorUsage":
+		return true
+	default:
+		return false
+	}
+}
+
+// rdsMultiAZDeployment reports whether a Price List deploymentOption is
+// Multi-AZ. ok is false for options that are never indexed: "Multi-AZ
+// (readable standbys)" belongs to DB clusters, and "Multi-AZ (SQL Server
+// Mirror)" storage repeats the Multi-AZ storage rates.
+func rdsMultiAZDeployment(deploymentOption string) (bool, bool) {
+	switch deploymentOption {
+	case "Single-AZ":
+		return false, true
+	case "Multi-AZ":
+		return true, true
+	default:
+		return false, false
+	}
+}
+
+// rdsStorageKey is the storage index key of an API volume type and deployment.
+func rdsStorageKey(volumeType string, multiAZ bool) string {
+	if multiAZ {
+		return volumeType + "/Multi-AZ"
+	}
+	return volumeType
 }
 
 // SelectRDSInstanceRate returns the most preferred variant that matches the
-// query's Edition and LicenseModel filters. An empty filter matches any
-// variant. The order of variants does not matter. For an unbundled variant,
+// query's deployment option and its Edition and LicenseModel filters. An empty
+// filter matches any variant; the deployment option always applies. The order of variants does not matter. For an unbundled variant,
 // the license charge is resolved from fees, keyed by operation.
 //
 // It is exported so test doubles of PricingClient apply the same selection
@@ -46,6 +77,9 @@ func SelectRDSInstanceRate(
 	var best *RDSInstanceVariant
 	for i := range variants {
 		v := &variants[i]
+		if v.MultiAZ != q.MultiAZ {
+			continue
+		}
 		if q.Edition != "" && v.Edition != q.Edition {
 			continue
 		}
@@ -59,7 +93,7 @@ func SelectRDSInstanceRate(
 	if best == nil {
 		return RDSInstanceRate{}, false
 	}
-	byol, models := rdsEditionAlternatives(variants, best.Edition)
+	byol, models := rdsEditionAlternatives(variants, *best)
 	rate := RDSInstanceRate{
 		HourlyRate:        best.HourlyRate,
 		VCPU:              best.VCPU,
@@ -99,15 +133,16 @@ func applyRDSLicenseFee(rate *RDSInstanceRate, v RDSInstanceVariant, fees map[st
 	rate.LicenseHourly = float64(v.VCPU) * (rate.LicenseFee.SQLServerPerVCPUHour + rate.LicenseFee.WindowsPerVCPUHour)
 }
 
-// rdsEditionAlternatives returns, among the variants of one edition, the rate
+// rdsEditionAlternatives returns, among the variants that share the selected
+// variant's edition and deployment option, the rate
 // of the most preferred bring-your-own-license row (0 when none) and the
 // number of distinct license models.
-func rdsEditionAlternatives(variants []RDSInstanceVariant, edition string) (float64, int) {
+func rdsEditionAlternatives(variants []RDSInstanceVariant, selected RDSInstanceVariant) (float64, int) {
 	var byol *RDSInstanceVariant
 	models := make(map[string]struct{})
 	for i := range variants {
 		v := &variants[i]
-		if v.Edition != edition {
+		if v.Edition != selected.Edition || v.MultiAZ != selected.MultiAZ {
 			continue
 		}
 		models[v.LicenseModel] = struct{}{}

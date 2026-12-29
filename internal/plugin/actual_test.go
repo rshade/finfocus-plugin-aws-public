@@ -100,14 +100,21 @@ func (m *mockPricingClientActual) S3PricePerGBMonth(storageClass string) (float6
 }
 
 func (m *mockPricingClientActual) RDSInstancePrice(q pricing.RDSInstanceQuery) (pricing.RDSInstanceRate, bool) {
-	price, ok := m.rdsInstancePrices[q.InstanceType+"/"+q.Engine]
+	key := q.InstanceType + "/" + q.Engine
+	if q.MultiAZ {
+		key += mockMultiAZSuffix
+	}
+	price, ok := m.rdsInstancePrices[key]
 	if !ok {
 		return pricing.RDSInstanceRate{}, false
 	}
 	return pricing.RDSInstanceRate{HourlyRate: price}, true
 }
 
-func (m *mockPricingClientActual) RDSStoragePricePerGBMonth(volumeType string) (float64, bool) {
+func (m *mockPricingClientActual) RDSStoragePricePerGBMonth(volumeType string, multiAZ bool) (float64, bool) {
+	if multiAZ {
+		volumeType += mockMultiAZSuffix
+	}
 	if m.rdsStoragePrices == nil {
 		return 0, false
 	}

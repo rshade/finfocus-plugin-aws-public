@@ -93,7 +93,7 @@ var terraformEvidence = map[string][]string{
 	"aws_autoscaling_group":       {"desired capacity 3", "mixed instance policies"},
 	"aws_ebs_volume":              {"100 GB"},
 	"aws_s3_bucket":               {"storage_class=STANDARD"},
-	"aws_db_instance":             {"100GB gp3"},
+	"aws_db_instance":             {"PostgreSQL Multi-AZ", "100GB gp3"},
 	"aws_dynamodb_table":          {"5 RCUs", "5 WCUs"},
 	"aws_elasticache_cluster":     {"cache.t3.micro", "2 nodes"},
 	"aws_lb":                      {"NLB"},
@@ -299,6 +299,8 @@ func newTerraformFixturePlugin(t *testing.T) *AWSPublicPlugin {
 	mock.rdsInstancePrices["db.t3.micro/PostgreSQL"] = 0.018
 	mock.rdsInstancePrices["db.t3.micro/MySQL"] = 0.017
 	mock.rdsStoragePrices["gp3"] = 0.115
+	mock.rdsInstancePrices["db.t3.micro/PostgreSQL"+mockMultiAZSuffix] = 0.036
+	mock.rdsStoragePrices["gp3"+mockMultiAZSuffix] = 0.23
 	mock.eksStandardPrice = 0.10
 	mock.eksExtendedPrice = 0.60
 	mock.albHourlyPrice = 0.0225

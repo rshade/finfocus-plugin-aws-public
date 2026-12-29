@@ -143,23 +143,30 @@ func (e rdsEngine) licensed() bool {
 	return false
 }
 
-// rdsEngineDisplayName names the priced engine and edition for billing detail,
-// for example "Oracle Standard Two" or "MySQL".
-func rdsEngineDisplayName(priceList, edition string) string {
-	if edition == "" {
-		return priceList
+// rdsEngineDisplayName names the priced engine, edition, and Multi-AZ
+// deployment for billing detail, for example "Oracle Standard Two Multi-AZ" or
+// "MySQL". A Single-AZ deployment is not named.
+func rdsEngineDisplayName(priceList, edition string, multiAZ bool) string {
+	name := priceList
+	if edition != "" {
+		name += " " + edition
 	}
-	return priceList + " " + edition
+	if multiAZ {
+		name += " Multi-AZ"
+	}
+	return name
 }
 
 // rdsPricingUnavailable is the PricingUnavailableError for an RDS class with
-// no price for the requested engine, edition, and license model. The detail
-// names the engine, edition, and declared model when one was requested, so the
-// user can see what was looked up.
-func rdsPricingUnavailable(instanceType string, engine rdsEngine, license rdsLicenseModel) *PricingUnavailableError {
+// no price for the requested engine, edition, license model, and deployment.
+// The detail names the engine, edition, declared model, and Multi-AZ when one
+// was requested, so the user can see what was looked up.
+func rdsPricingUnavailable(
+	instanceType string, engine rdsEngine, license rdsLicenseModel, multiAZ bool,
+) *PricingUnavailableError {
 	subject := "RDS instance type"
-	if engine.edition != "" || license.filter != "" {
-		subject = "RDS " + rdsEngineDisplayName(engine.priceList, engine.edition)
+	if engine.edition != "" || license.filter != "" || multiAZ {
+		subject = "RDS " + rdsEngineDisplayName(engine.priceList, engine.edition, multiAZ)
 		if license.filter != "" {
 			subject += " (license model " + license.declared + ")"
 		}
