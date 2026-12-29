@@ -96,7 +96,7 @@ var serviceAliases = map[string][]aliasPair{
 	serviceFargate: {
 		{from: "desiredCount", to: "desired_count"},
 		{from: "launchType", to: "launch_type"},
-		{from: "cpuArchitecture", to: "cpu_architecture"},
+		{from: "cpuArchitecture", to: keyCPUArchitecture},
 		{from: "operatingSystemFamily", to: "operating_system_family"},
 		{from: "ephemeralStorageGib", to: "ephemeral_storage_gib"},
 	},

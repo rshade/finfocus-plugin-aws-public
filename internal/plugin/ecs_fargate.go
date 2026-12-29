@@ -215,6 +215,8 @@ func fargateDefaultsNote(dt *DefaultsTracker) string {
 			fields = append(fields, "memory")
 		case "desired_count":
 			fields = append(fields, "task count")
+		case keyCPUArchitecture:
+			fields = append(fields, "architecture")
 		}
 	}
 	if len(fields) == 0 {

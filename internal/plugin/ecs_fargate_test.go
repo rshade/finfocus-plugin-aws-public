@@ -426,8 +426,9 @@ func TestECSFargateBillingDefaults(t *testing.T) {
 		{"CPU", map[string]string{"memory": "512", "desiredCount": "1"}, "CPU"},
 		{"memory", map[string]string{"cpu": "256", "desiredCount": "1"}, "memory"},
 		{"count", map[string]string{"cpu": "256", "memory": "512"}, "task count"},
-		{"task definition", map[string]string{"desiredCount": "2"}, "CPU, memory"},
-		{"all missing", nil, "CPU, memory, task count"},
+		{"task definition", map[string]string{"desiredCount": "2"}, "CPU, memory, architecture"},
+		{"all missing", nil, "CPU, memory, task count, architecture"},
+		{"architecture given", map[string]string{"cpuArchitecture": "ARM64", "desiredCount": "1"}, "CPU, memory"},
 		{"explicit defaults", map[string]string{"cpu": "256", "memory": "512", "desiredCount": "1"}, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
