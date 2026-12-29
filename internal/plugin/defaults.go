@@ -1,6 +1,9 @@
 package plugin
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // DefaultKind classifies the impact of a defaulted value on estimate quality.
 type DefaultKind int
@@ -55,6 +58,11 @@ func (dt *DefaultsTracker) Add(name, value string, kind DefaultKind) {
 	if kind == KindUsageZero {
 		dt.hasUsageZero = true
 	}
+}
+
+// Has reports whether a default was recorded for name.
+func (dt *DefaultsTracker) Has(name string) bool {
+	return slices.ContainsFunc(dt.defaults, func(d trackedDefault) bool { return d.name == name })
 }
 
 // Quality returns the estimate quality classification:

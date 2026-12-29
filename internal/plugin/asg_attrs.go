@@ -186,7 +186,7 @@ func structString(st *structpb.Struct, keys ...string) string {
 		if !ok {
 			continue
 		}
-		if s, parsed := scalarString(val); parsed {
+		if s, parsed := scalarString(val); parsed && s != pulumiUnknownValue {
 			return s
 		}
 	}

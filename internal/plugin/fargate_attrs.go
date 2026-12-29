@@ -10,6 +10,8 @@ import (
 	pbc "github.com/rshade/finfocus-spec/sdk/go/proto/finfocus/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protojson"
+
+	"github.com/rshade/finfocus-plugin-aws-public/internal/pricing"
 )
 
 const (
@@ -22,7 +24,59 @@ const (
 
 	fargateLaunchType = "FARGATE"
 	ecsSpotProvider   = "FARGATE_SPOT"
+
+	ecsTaskDefinitionType = "aws:ecs/taskDefinition:TaskDefinition"
+	keyCPUArchitecture    = "cpu_architecture"
 )
+
+// linkedTaskDefinition returns the inputs of the task definition that an ECS
+// service references. finfocus core resolves the reference and sends them as
+// attributes.ref.taskDefinition. The lookup is empty when the host sent none,
+// or when the reference names another resource type.
+func linkedTaskDefinition(tags map[string]string, in resourceInputs) (resourceInputs, bool) {
+	refType := tags["ref.taskDefinition.type"]
+	st, ok := in.Struct("ref.taskDefinition")
+	if !ok || (refType != "" && refType != ecsTaskDefinitionType) {
+		return newAttributeInputs(nil), false
+	}
+	return newAttributeInputs(st), true
+}
+
+// knownTag is firstTag with the Pulumi unknown placeholder skipped, so an
+// unknown value on the service does not hide a known one on its task definition.
+func knownTag(tags map[string]string, keys []string) string {
+	for _, key := range keys {
+		if v := tags[key]; v != "" && v != pulumiUnknownValue {
+			return v
+		}
+	}
+	return ""
+}
+
+// fargateScalar reads a flat input from the service, then from its linked task
+// definition.
+func fargateScalar(tags map[string]string, task resourceInputs, keys ...string) string {
+	if v := knownTag(tags, keys); v != "" {
+		return v
+	}
+	v, _ := knownString(task, keys)
+	return v
+}
+
+// fargateSetting reads an input that is either flat or inside a nested block.
+// Both forms on the service win over either form on its linked task definition.
+func fargateSetting(tags map[string]string, in, task resourceInputs, flat, parents, fields []string) string {
+	if v := knownTag(tags, flat); v != "" {
+		return v
+	}
+	if v := fargateNested(tags, in, parents, fields); v != "" {
+		return v
+	}
+	if v, _ := knownString(task, flat); v != "" {
+		return v
+	}
+	return fargateNested(nil, task, parents, fields)
+}
 
 // FargateAttributes holds the task configuration used to price an ECS
 // service that runs on Fargate.
@@ -43,7 +97,8 @@ func (p *AWSPublicPlugin) fargateInvalid(traceID, msg string) error {
 
 // fargateNested reads one field of a nested block. It checks a struct on attributes,
 // then dotted tags, then a Go map-string tag, which is how
-// finfocus core flattens a multi-field Terraform block.
+// finfocus core flattens a multi-field Terraform block. The Pulumi unknown
+// placeholder counts as absent in all three.
 func fargateNested(tags map[string]string, in resourceInputs, parents, fields []string) string {
 	for _, parent := range parents {
 		if st, ok := in.Struct(parent); ok {
@@ -54,7 +109,7 @@ func fargateNested(tags map[string]string, in resourceInputs, parents, fields []
 	}
 	for _, parent := range parents {
 		for _, field := range fields {
-			if v := strings.TrimSpace(tags[parent+"."+field]); v != "" {
+			if v := strings.TrimSpace(tags[parent+"."+field]); v != "" && v != pulumiUnknownValue {
 				return v
 			}
 		}
@@ -71,13 +126,7 @@ func goMapField(raw string, fields []string) string {
 	if !strings.HasPrefix(strings.TrimSpace(raw), "map[") {
 		return ""
 	}
-	m := parseGoMapString(raw)
-	for _, field := range fields {
-		if v := m[field]; v != "" {
-			return v
-		}
-	}
-	return ""
+	return knownTag(parseGoMapString(raw), fields)
 }
 
 // fargateProviders returns the upper-cased capacity provider strategy text
@@ -129,10 +178,12 @@ func parseFargateMemory(raw string) (float64, bool) {
 }
 
 // ExtractFargateAttributes reads the task configuration of an ECS service
-// from attributes, then tags. Missing cpu, memory, and desired count use
-// documented defaults that are recorded in the returned DefaultsTracker. The
-// task definition holds cpu and memory in real state, so callers normally
-// supply them.
+// from attributes, then tags, then the linked task definition the host sends
+// under attributes.ref.taskDefinition. Real state keeps cpu, memory, the
+// runtime platform, and ephemeral storage there. Missing cpu, memory, and
+// desired count use documented defaults that are recorded in the returned
+// DefaultsTracker. The architecture is recorded too when nothing describes the
+// task: with a known task, AWS itself defaults to x86_64.
 //
 // cpu accepts CPU units ("256") or vCPU ("0.25 vCPU"); a bare value above 16
 // is CPU units. memory accepts MiB ("512") or GiB ("2GB").
@@ -156,11 +207,18 @@ func (p *AWSPublicPlugin) ExtractFargateAttributes(
 		SpotRequested: false,
 	}
 
-	if err := p.fargateSizing(traceID, tags, &attrs, &dt); err != nil {
+	task, linked := linkedTaskDefinition(tags, in)
+
+	if err := p.fargateSizing(traceID, tags, task, &attrs, &dt); err != nil {
 		return attrs, &dt, err
 	}
-	if err := p.fargateRuntime(traceID, tags, in, &attrs); err != nil {
+	sizeUnknown := dt.Has("cpu") && dt.Has("memory")
+	platformKnown, err := p.fargateRuntime(traceID, tags, in, task, &attrs)
+	if err != nil {
 		return attrs, &dt, err
+	}
+	if sizeUnknown && !linked && !platformKnown {
+		dt.Add(keyCPUArchitecture, pricing.FargateArchX86, KindConfig)
 	}
 	attrs.SpotRequested = strings.Contains(fargateProviders(tags, in), ecsSpotProvider)
 	return attrs, &dt, nil
@@ -170,10 +228,11 @@ func (p *AWSPublicPlugin) ExtractFargateAttributes(
 func (p *AWSPublicPlugin) fargateSizing(
 	traceID string,
 	tags map[string]string,
+	task resourceInputs,
 	attrs *FargateAttributes,
 	dt *DefaultsTracker,
 ) error {
-	if raw := firstTag(tags, "cpu"); raw != "" {
+	if raw := fargateScalar(tags, task, "cpu"); raw != "" {
 		v, ok := parseFargateCPU(raw)
 		if !ok {
 			return p.fargateInvalid(traceID,
@@ -184,7 +243,7 @@ func (p *AWSPublicPlugin) fargateSizing(
 		dt.Add("cpu", "0.25 vCPU", KindConfig)
 	}
 
-	if raw := firstTag(tags, "memory"); raw != "" {
+	if raw := fargateScalar(tags, task, "memory"); raw != "" {
 		v, ok := parseFargateMemory(raw)
 		if !ok {
 			return p.fargateInvalid(traceID,
@@ -209,42 +268,37 @@ func (p *AWSPublicPlugin) fargateSizing(
 }
 
 // fargateRuntime reads the architecture, operating system, and ephemeral
-// storage settings.
+// storage settings. It reports whether an architecture or operating system was
+// given.
 func (p *AWSPublicPlugin) fargateRuntime(
 	traceID string,
 	tags map[string]string,
-	in resourceInputs,
+	in, task resourceInputs,
 	attrs *FargateAttributes,
-) error {
+) (bool, error) {
 	platform := []string{"runtime_platform", "runtimePlatform"}
-	arch := firstTag(tags, "cpu_architecture", "cpuArchitecture")
-	if arch == "" {
-		arch = fargateNested(tags, in, platform, []string{"cpu_architecture", "cpuArchitecture"})
-	}
+	archKeys := []string{keyCPUArchitecture, "cpuArchitecture"}
+	arch := fargateSetting(tags, in, task, archKeys, platform, archKeys)
 	attrs.ARM = strings.EqualFold(arch, "ARM64")
-	osFamily := firstTag(tags, "operating_system_family", "operatingSystemFamily")
-	if osFamily == "" {
-		osFamily = fargateNested(tags, in, platform, []string{"operating_system_family", "operatingSystemFamily"})
-	}
+	osKeys := []string{"operating_system_family", "operatingSystemFamily"}
+	osFamily := fargateSetting(tags, in, task, osKeys, platform, osKeys)
 	attrs.Windows = strings.HasPrefix(strings.ToUpper(osFamily), "WINDOWS")
 	if attrs.Windows && attrs.ARM {
-		return p.fargateInvalid(traceID, "Fargate does not offer Windows tasks on ARM64")
+		return false, p.fargateInvalid(traceID, "Fargate does not offer Windows tasks on ARM64")
 	}
 
-	raw := firstTag(tags, "ephemeral_storage_gib", "ephemeralStorageGib")
-	if raw == "" {
-		raw = fargateNested(tags, in,
-			[]string{"ephemeral_storage", "ephemeralStorage"}, []string{"size_in_gib", "sizeInGib"})
-	}
+	raw := fargateSetting(tags, in, task,
+		[]string{"ephemeral_storage_gib", "ephemeralStorageGib"},
+		[]string{"ephemeral_storage", "ephemeralStorage"}, []string{"size_in_gib", "sizeInGib"})
 	if raw != "" {
 		v, ok := parseFargateQuantity(raw)
 		if !ok || v > fargateMaxEphemeralGiB {
-			return p.fargateInvalid(traceID,
+			return false, p.fargateInvalid(traceID,
 				fmt.Sprintf("ECS Fargate ephemeral storage must be between 20 and 200 GiB, got %q", raw))
 		}
 		attrs.EphemeralGiB = math.Max(v, fargateFreeEphemeralGiB)
 	}
-	return nil
+	return arch != "" || osFamily != "", nil
 }
 
 // ecsLaunchRouting classifies how an ECS service is billed from its launch

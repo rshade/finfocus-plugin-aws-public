@@ -1016,7 +1016,8 @@ descriptor tags only.
   `aws_ecs_service`, `aws_ecs_task_definition`, `aws_ecs_cluster`.
 - `sku`: not used (optional). Inputs are read from attributes, then tags, in
   snake_case or camelCase; `internal/plugin/fargate_attrs.go` has the parser.
-  The billing detail names each defaulted field among CPU, memory, and task count.
+  The billing detail names each defaulted field among CPU, memory, task count,
+  and architecture.
   - `cpu`: CPU units ("256") or vCPU ("0.25 vCPU"); a bare value above 16 is
     CPU units. Default 0.25, recorded in `defaults_applied`.
   - `memory`: MiB ("512") or GiB ("2GB"). Default 0.5 GiB, recorded.
@@ -1032,8 +1033,14 @@ descriptor tags only.
     Values under 20 clamp to 20; above 200 is InvalidArgument.
   - `capacity_provider_strategy` containing `FARGATE_SPOT`: the on-demand rate
     is shown with a `(Fargate Spot not priced; on-demand rate shown)` note.
-- Real state keeps `cpu` and `memory` on the task definition, which the plugin
-  cannot follow, so the host or user must supply them or the defaults apply.
+- Real state keeps `cpu`, `memory`, the runtime platform, and ephemeral storage
+  on the task definition. finfocus core sends its properties as
+  `attributes.ref.taskDefinition` (rshade/finfocus#2738), and
+  `linkedTaskDefinition` reads them after the service's own inputs. They are
+  ignored when `ref.taskDefinition.type` names another type. An older host sends
+  none, so the defaults apply. `cpu_architecture` is recorded as a default only
+  when CPU and memory were both defaulted, no task definition arrived, and no
+  platform was given; otherwise x86_64 is the real AWS default.
 - `cost_per_month`: per-task hourly × desired_count × 730, where per-task
   hourly = vcpu × vcpu_rate + memory_gib × gib_rate +
   max(0, ephemeral_gib − 20) × ephemeral_rate + (windows ? vcpu × os_rate : 0).
