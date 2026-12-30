@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.7](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.6...v0.3.7) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** update module go.yaml.in/yaml/v3 to v4 ([#574](https://github.com/rshade/finfocus-plugin-aws-public/issues/574)) ([383dbdf](https://github.com/rshade/finfocus-plugin-aws-public/commit/383dbdfa3c7c2583e80e6fda36688db20d5ac39c))
+
 ## [0.3.6](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.5...v0.3.6) (2026-12-29)
 
 
