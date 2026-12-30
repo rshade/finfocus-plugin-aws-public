@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.6](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.5...v0.3.6) (2026-12-29)
+
+
+### Features
+
+* **pricing:** price Multi-AZ RDS instances at AWS Multi-AZ rates ([#577](https://github.com/rshade/finfocus-plugin-aws-public/issues/577)) ([65f1786](https://github.com/rshade/finfocus-plugin-aws-public/commit/65f17866888c71edba2ced06c00246fe5a209809)), refs [#561](https://github.com/rshade/finfocus-plugin-aws-public/issues/561)
+
+
+### Bug Fixes
+
+* **deps:** build releases with Go 1.27.5 and block on vulnerabilities ([#575](https://github.com/rshade/finfocus-plugin-aws-public/issues/575)) ([24849db](https://github.com/rshade/finfocus-plugin-aws-public/commit/24849db4ad6bd9af64c115578d7f37a5a2c8c047))
+* **deps:** update go dependencies ([#571](https://github.com/rshade/finfocus-plugin-aws-public/issues/571)) ([04bba3d](https://github.com/rshade/finfocus-plugin-aws-public/commit/04bba3d85242c8b9f174eb16520814e0149d01ab))
+* **ecs:** price Fargate services from the linked task definition ([#578](https://github.com/rshade/finfocus-plugin-aws-public/issues/578)) ([2d9ab6b](https://github.com/rshade/finfocus-plugin-aws-public/commit/2d9ab6bbfac9523f29430f37280c04a9ff2b6d0b))
+
 ## [0.3.5](https://github.com/rshade/finfocus-plugin-aws-public/compare/v0.3.4...v0.3.5) (2026-12-20)
 
 
